@@ -1,5 +1,5 @@
 import { RevisionGroup, RevisionInfo, TrashFolder, TrashNote, TrashState } from '../../shared/types';
-import { DAY_MS, daysLeft, formatDateTime } from '../../core/retention';
+import { daysLeft, formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
 
@@ -27,7 +27,7 @@ export class TrashView implements View {
 	private statsEl!: HTMLElement;
 	// Default: the item that will be deleted soonest comes first.
 	private trashSort = 'purge-asc';
-	private historySort = 'updated-desc';
+	private historySort = 'expiry-asc';
 	private collapsedSections = new Set<string>();
 	private collapsedLoaded = false;
 	private saveTimer: number | null = null;
@@ -53,9 +53,13 @@ export class TrashView implements View {
 		) as HTMLSelectElement;
 		trashSortSelect.value = this.trashSort;
 
-		const historySortSelect = h('select', { class: 'ne-select ne-select-small', 'aria-label': '历史排序' },
-			h('option', { value: 'updated-desc', text: '版本时间 ↓' }),
-			h('option', { value: 'updated-asc', text: '版本时间 ↑' }),
+		const historySortSelect = h('select', {
+			class: 'ne-select ne-select-small',
+			'aria-label': '历史自动整理排序',
+			title: '按自动整理时间排序，优先显示最快被删除的版本',
+		},
+			h('option', { value: 'expiry-asc', text: '最快删除优先' }),
+			h('option', { value: 'expiry-desc', text: '最晚删除优先' }),
 		) as HTMLSelectElement;
 		historySortSelect.value = this.historySort;
 
@@ -148,19 +152,24 @@ export class TrashView implements View {
 	}
 
 	private sortedHistoryGroups(): RevisionGroup[] {
-		const latest = (group: RevisionGroup): number => group.revisions[0]?.updatedTime ?? 0;
+		const expiry = (revision: RevisionInfo): number => revision.expiresAt > 0 ? revision.expiresAt : revision.updatedTime;
 		const groups = this.state.history.slice();
-		return this.historySort === 'updated-asc'
-			? groups.sort((a, b) => latest(a) - latest(b))
-			: groups.sort((a, b) => latest(b) - latest(a));
+		if (this.historySort === 'expiry-desc') {
+			const latest = (group: RevisionGroup): number => group.revisions.reduce((max, revision) => Math.max(max, expiry(revision)), 0);
+			return groups.sort((a, b) => latest(b) - latest(a));
+		}
+
+		const earliest = (group: RevisionGroup): number => group.revisions.reduce((min, revision) => Math.min(min, expiry(revision)), Infinity);
+		return groups.sort((a, b) => earliest(a) - earliest(b));
 	}
 
 	private sortedGroupRevisions(group: RevisionGroup): { revision: RevisionInfo; reverseIndex: number }[] {
+		const expiry = (revision: RevisionInfo): number => revision.expiresAt > 0 ? revision.expiresAt : revision.updatedTime;
 		// The backend keeps each group newest-first; `reverseIndex` must refer to that order.
 		const entries = group.revisions.map((revision, reverseIndex) => ({ revision, reverseIndex }));
-		return this.historySort === 'updated-asc'
-			? entries.sort((a, b) => a.revision.updatedTime - b.revision.updatedTime)
-			: entries.sort((a, b) => b.revision.updatedTime - a.revision.updatedTime);
+		return this.historySort === 'expiry-desc'
+			? entries.sort((a, b) => expiry(b.revision) - expiry(a.revision))
+			: entries.sort((a, b) => expiry(a.revision) - expiry(b.revision));
 	}
 
 	private async reload(): Promise<void> {
@@ -512,9 +521,6 @@ export class TrashView implements View {
 	}
 
 	private renderRevisionRow(revision: RevisionInfo, index: number, noteId: string, noteTitle: string, restorable: boolean): HTMLElement {
-		const policy = this.state.policy;
-		const expiresIn = policy.revisionsEnabled ? Math.max(0, Math.ceil((revision.expiresAt - Date.now()) / DAY_MS)) : null;
-
 		return h('div', { class: 'ne-row ne-row-block' },
 			h('div', { class: 'ne-row-title-row' },
 				h('span', { class: 'ne-row-title', text: formatDateTime(revision.updatedTime) }),
@@ -534,15 +540,24 @@ export class TrashView implements View {
 					onClick: () => { void this.deleteRevision(revision.id, noteTitle); },
 				}),
 			),
-			h('div', { class: 'ne-row-meta-row' },
-				h('span', {
-					class: 'ne-row-meta',
-					text: policy.revisionsEnabled
-						? (expiresIn === null ? '' : (expiresIn > 0 ? `约 ${expiresIn} 天后可能被整理掉` : '已超出保留期，将被整理'))
-						: '历史记录已关闭（不再产生新版本）',
-				}),
-			),
+			h('div', { class: 'ne-row-meta-row' }, this.renderRevisionExpiryBadge(revision)),
 		);
+	}
+
+	private renderRevisionExpiryBadge(revision: RevisionInfo): HTMLElement {
+		const policy = this.state.policy;
+		if (!policy.revisionsEnabled) {
+			return h('span', { class: 'ne-badge', text: '历史记录已关闭（不会自动整理）' });
+		}
+
+		if (revision.expiresAt <= Date.now()) {
+			return h('span', { class: 'ne-badge ne-badge-danger', text: '已超出保留期 · 下次整理时删除' });
+		}
+
+		return h('span', {
+			class: 'ne-badge',
+			text: `约 ${daysLeft(revision.expiresAt)} 天后可能被整理（${formatDateTime(revision.expiresAt)}）`,
+		});
 	}
 
 	private renderFooter(): void {
