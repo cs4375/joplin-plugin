@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.8] - 2026-11-29
+
+### Changed
+
+- 附件管理默认改为**最快清理优先**；新增清理风险、体积、更新时间、重复数、标题等排序方式
+- 附件列表布局优化：筛选和排序集中到顶部工具栏，清理倒计时改为徽章并优先展示
+
 ## [0.7.7] - 2026-11-29
 
 ### Changed

@@ -626,6 +626,14 @@ body {
 	row-gap: 6px;
 }
 
+.ne-resource-row .ne-badge {
+	white-space: nowrap;
+}
+
+.ne-resource-refs {
+	padding-top: 2px;
+}
+
 /* Popout window button */
 
 .ne-tab-action {

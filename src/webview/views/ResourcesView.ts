@@ -1,5 +1,6 @@
 import { DuplicateGroup, DuplicateItem, DuplicateScan, RelinkReport, ResourceItem, ResourcesState } from '../../shared/types';
 import { daysLeft, formatBytes, formatDateTime } from '../../core/retention';
+import { ResourceSort, sortResourceItems } from '../../core/resourceSort';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
 
@@ -35,6 +36,7 @@ export class ResourcesView implements View {
 	private cleanupDuplicatesButton!: HTMLButtonElement;
 	private search = '';
 	private filter: Filter = 'all';
+	private sort: ResourceSort = 'cleanup-asc';
 	private scanning = false;
 	private sectionCollapsed = new Set<string>();
 	private collapsedGroups = new Set<string>();
@@ -56,6 +58,23 @@ export class ResourcesView implements View {
 			h('option', { value: 'trash', text: '回收站引用' }),
 			h('option', { value: 'duplicates', text: '重复' }),
 		) as HTMLSelectElement;
+
+		const sortSelect = h('select', {
+			class: 'ne-select ne-select-small',
+			'aria-label': '附件排序',
+			title: '默认最快清理优先，把最接近自动清理的附件放在最前',
+		},
+			h('option', { value: 'cleanup-asc', text: '最快清理优先' }),
+			h('option', { value: 'cleanup-desc', text: '最晚清理优先' }),
+			h('option', { value: 'risk', text: '清理风险优先' }),
+			h('option', { value: 'size-desc', text: '体积最大优先' }),
+			h('option', { value: 'size-asc', text: '体积最小优先' }),
+			h('option', { value: 'updated-desc', text: '最近更新优先' }),
+			h('option', { value: 'updated-asc', text: '最早更新优先' }),
+			h('option', { value: 'duplicates', text: '重复最多优先' }),
+			h('option', { value: 'title', text: '标题 A→Z' }),
+		) as HTMLSelectElement;
+		sortSelect.value = this.sort;
 
 		const refreshButton = h('button', {
 			class: 'ne-icon-btn',
@@ -96,7 +115,7 @@ export class ResourcesView implements View {
 
 		container.append(
 			h('div', { class: 'ne-view ne-resources' },
-				h('div', { class: 'ne-toolbar' }, this.searchInput, this.filterSelect, refreshButton),
+				h('div', { class: 'ne-toolbar ne-wrap' }, this.searchInput, this.filterSelect, sortSelect, refreshButton),
 				h('div', { class: 'ne-toolbar ne-toolbar-secondary ne-wrap' },
 					this.statsEl,
 					this.scanButton,
@@ -115,6 +134,11 @@ export class ResourcesView implements View {
 
 		this.filterSelect.addEventListener('change', () => {
 			this.filter = this.filterSelect.value as Filter;
+			this.render();
+		});
+
+		sortSelect.addEventListener('change', () => {
+			this.sort = sortSelect.value as ResourceSort;
 			this.render();
 		});
 	}
@@ -228,7 +252,7 @@ export class ResourcesView implements View {
 	}
 
 	private visibleItems(): ResourceItem[] {
-		return this.state.items.filter(item => {
+		const filtered = this.state.items.filter(item => {
 			if (this.filter === 'unused' && item.risk !== 'unused') return false;
 			if (this.filter === 'used' && item.risk !== 'used') return false;
 			if (this.filter === 'trash' && item.risk !== 'trash') return false;
@@ -236,6 +260,8 @@ export class ResourcesView implements View {
 			if (this.search && !`${item.title} ${item.mime}`.toLowerCase().includes(this.search)) return false;
 			return true;
 		});
+
+		return sortResourceItems(filtered, this.sort);
 	}
 
 	private render(): void {
@@ -446,6 +472,7 @@ export class ResourcesView implements View {
 	}
 
 	private renderRow(item: ResourceItem): HTMLElement {
+		const cleanup = this.cleanupInfo(item);
 		const riskText = item.risk === 'used'
 			? `被 ${item.usedCount} 处引用`
 			: (item.risk === 'trash' ? '仅被回收站引用' : '未引用');
@@ -479,9 +506,10 @@ export class ResourcesView implements View {
 			})),
 		];
 
-		return h('div', { class: 'ne-row ne-row-block' },
+		return h('div', { class: 'ne-row ne-row-block ne-resource-row' },
 			h('div', { class: 'ne-row-title-row' },
 				h('span', { class: 'ne-row-title', text: item.title || '(未命名附件)' }),
+				h('span', { class: cleanup.className, title: cleanup.title, text: cleanup.text }),
 				item.cleanupSafe ? h('button', {
 					class: 'ne-icon-btn ne-icon-btn-danger',
 					type: 'button',
@@ -493,33 +521,61 @@ export class ResourcesView implements View {
 			h('div', { class: 'ne-row-meta-row' }, ...badges,
 				h('span', { class: 'ne-row-meta', text: `${formatBytes(item.size)} · ${item.mime || '未知类型'} · ${formatDateTime(item.updatedTime)}` }),
 			),
-			h('div', { class: 'ne-row-meta-row' },
-				h('span', {
-					class: `ne-row-meta${item.risk === 'unused' ? ' ne-cleanup-warn' : ''}`,
-					title: item.risk === 'trash'
-						? '仍被回收站中的笔记引用；Joplin 不会自动清理，恢复笔记后仍会使用'
-						: (item.risk === 'unused' ? 'Joplin 的清理计时从「最后一次被引用」开始，该时间未通过 API 暴露，因此这里只是最早可能清理时间' : '仍被笔记引用的附件不会被 Joplin 自动清理'),
-					text: this.cleanupText(item),
-				}),
-			),
-			refs.length > 0 ? h('div', { class: 'ne-row-meta-row ne-wrap' }, ...refs) : null,
+			refs.length > 0 ? h('div', { class: 'ne-row-meta-row ne-wrap ne-resource-refs' }, ...refs) : null,
 		);
 	}
 
-	private cleanupText(item: ResourceItem): string {
-		if (item.risk === 'used') return '自动清理：不会（仍被引用）';
+	private cleanupInfo(item: ResourceItem): { text: string; title: string; className: string } {
+		if (item.risk === 'used') {
+			return {
+				text: '不会自动清理',
+				title: '仍被笔记引用，Joplin 不会自动清理该附件',
+				className: 'ne-badge',
+			};
+		}
+
 		if (item.risk === 'trash') {
-			if (!item.earliestCleanupAt) return '自动清理：不会（回收站笔记不会自动删除）';
-			return `自动清理：关联笔记约 ${formatDateTime(item.earliestCleanupAt)} 被永久删除，之后附件在下次资源清理时删除（最早同日）`;
+			if (!item.earliestCleanupAt) {
+				return {
+					text: '回收站不会自动删除',
+					title: '引用它的笔记在回收站中且不会自动删除，因此附件也不会被自动清理',
+					className: 'ne-badge ne-badge-warn',
+				};
+			}
+
+			const left = daysLeft(item.earliestCleanupAt);
+			const date = formatDateTime(item.earliestCleanupAt);
+			return {
+				text: left <= 0 ? '笔记即将删除 · 随后清理' : `约 ${left} 天后随笔记删除`,
+				title: `关联笔记最早 ${date} 被永久删除，之后附件在下次资源清理时删除`,
+				className: 'ne-badge ne-badge-warn',
+			};
 		}
 
 		const ttl = this.state.policy.orphanTtlDays;
-		if (!item.earliestCleanupAt) return `自动清理：未引用超过 ${ttl} 天后`;
+		if (!item.earliestCleanupAt) {
+			return {
+				text: `未引用超过 ${ttl} 天后清理`,
+				title: 'Joplin 的清理计时从最后一次被引用开始，该时间未通过 API 暴露',
+				className: 'ne-badge',
+			};
+		}
 
 		const left = daysLeft(item.earliestCleanupAt);
 		const date = formatDateTime(item.earliestCleanupAt);
-		if (left <= 0) return `自动清理：已超过 ${ttl} 天，可能随时清理`;
-		return `自动清理：最早 ${date}（约 ${left} 天后）`;
+		if (left <= 0) {
+			return {
+				text: '已到期 · 随时清理',
+				title: `最早可能清理时间 ${date}`,
+				className: 'ne-badge ne-badge-danger',
+			};
+		}
+
+		return {
+			text: `约 ${left} 天后清理`,
+			title: `最早可能清理时间 ${date}（约 ${left} 天后）`,
+			className: left <= 7 ? 'ne-badge ne-badge-warn' : 'ne-badge',
+		};
 	}
 
 	private renderStats(visible: number): void {
