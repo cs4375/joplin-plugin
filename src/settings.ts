@@ -157,6 +157,13 @@ export async function registerSettings(): Promise<void> {
 			section: SETTING_SECTION,
 			label: '大纲折叠状态',
 		},
+		'ui.trash.collapsed': {
+			value: [],
+			type: SettingItemType.Array,
+			public: false,
+			section: SETTING_SECTION,
+			label: '回收站/历史折叠状态',
+		},
 		'ui.tree.expanded': {
 			value: [],
 			type: SettingItemType.Array,
@@ -177,13 +184,16 @@ export async function readTocSettings(): Promise<TocSettings> {
 }
 
 export async function readUiState(): Promise<UiState> {
-	const values = await joplin.settings.values(['ui.activeFeature', 'ui.toc.collapsed', 'ui.tree.expanded']);
+	const values = await joplin.settings.values(['ui.activeFeature', 'ui.toc.collapsed', 'ui.tree.expanded', 'ui.trash.collapsed']);
 	const collapsed = values['ui.toc.collapsed'];
 	return {
 		activeFeature: typeof values['ui.activeFeature'] === 'string' ? values['ui.activeFeature'] as string : 'outline',
 		tocCollapsed: collapsed && typeof collapsed === 'object' ? collapsed as Record<string, string[]> : {},
 		treeExpanded: Array.isArray(values['ui.tree.expanded'])
 			? values['ui.tree.expanded'].filter((id: unknown) => typeof id === 'string')
+			: [],
+		trashCollapsed: Array.isArray(values['ui.trash.collapsed'])
+			? values['ui.trash.collapsed'].filter((id: unknown) => typeof id === 'string')
 			: [],
 	};
 }

@@ -22,8 +22,12 @@ export class TrashView implements View {
 	private openPreviewId: string | null = null;
 	private footerEl!: HTMLElement;
 	private statsEl!: HTMLElement;
-	private trashSort = 'deleted-desc';
+	// Default: the item that will be deleted soonest comes first.
+	private trashSort = 'purge-asc';
 	private historySort = 'updated-desc';
+	private collapsedSections = new Set<string>();
+	private collapsedLoaded = false;
+	private saveTimer: number | null = null;
 
 	attach(container: HTMLElement, ctx: ViewContext): void {
 		this.ctx = ctx;
@@ -38,10 +42,10 @@ export class TrashView implements View {
 		});
 
 		const trashSortSelect = h('select', { class: 'ne-select ne-select-small', 'aria-label': '回收站排序' },
-			h('option', { value: 'deleted-desc', text: '删除时间 ↓' }),
-			h('option', { value: 'deleted-asc', text: '删除时间 ↑' }),
-			h('option', { value: 'purge-asc', text: '到期时间 ↑' }),
-			h('option', { value: 'purge-desc', text: '到期时间 ↓' }),
+			h('option', { value: 'purge-asc', text: '最快删除优先' }),
+			h('option', { value: 'purge-desc', text: '最晚删除优先' }),
+			h('option', { value: 'deleted-desc', text: '最近删除优先' }),
+			h('option', { value: 'deleted-asc', text: '最早删除优先' }),
 			h('option', { value: 'title', text: '标题 A→Z' }),
 		) as HTMLSelectElement;
 		trashSortSelect.value = this.trashSort;
@@ -93,7 +97,28 @@ export class TrashView implements View {
 	update(state: unknown, meta: ViewMeta): void {
 		this.state = (state as TrashState) ?? EMPTY_STATE;
 		this.meta = meta;
+
+		if (!this.collapsedLoaded) {
+			this.collapsedSections = new Set(meta.settings.ui.trashCollapsed ?? []);
+			this.collapsedLoaded = true;
+		}
+
 		this.render();
+	}
+
+	private toggleSection(key: string): void {
+		if (this.collapsedSections.has(key)) this.collapsedSections.delete(key);
+		else this.collapsedSections.add(key);
+		this.persistCollapsed();
+		this.render();
+	}
+
+	private persistCollapsed(): void {
+		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+		this.saveTimer = window.setTimeout(() => {
+			this.saveTimer = null;
+			this.ctx.saveUiState('ui.trash.collapsed', Array.from(this.collapsedSections));
+		}, 400);
 	}
 
 	private sortedTrashNotes(): TrashNote[] {
@@ -242,6 +267,7 @@ export class TrashView implements View {
 
 		const trashNotes = this.sortedTrashNotes();
 		fragment.append(this.renderSection(
+			'trash',
 			`回收站`,
 			state.notes.length,
 			trashNotes.map(note => this.renderTrashRow(note)),
@@ -258,6 +284,7 @@ export class TrashView implements View {
 			});
 
 			fragment.append(this.renderSection(
+				'history',
 				`历史 · ${state.revisionsNoteTitle}`,
 				state.revisions.length,
 				this.sortedRevisions().map(entry => this.renderRevisionRow(entry.revision, entry.reverseIndex, state.revisionsNoteId as string)),
@@ -275,14 +302,30 @@ export class TrashView implements View {
 		this.renderFooter();
 	}
 
-	private renderSection(title: string, count: number, rows: HTMLElement[], emptyHint: string, extra?: HTMLElement): HTMLElement {
+	private renderSection(key: string, title: string, count: number, rows: HTMLElement[], emptyHint: string, extra?: HTMLElement): HTMLElement {
+		const collapsed = this.collapsedSections.has(key);
+
+		const header = h('button', {
+			class: 'ne-section-header',
+			type: 'button',
+			'aria-expanded': String(!collapsed),
+			onClick: () => this.toggleSection(key),
+		},
+			h('span', { class: 'ne-chevron', text: collapsed ? '▸' : '▾', 'aria-hidden': 'true' }),
+			h('span', { class: 'ne-section-title', text: title }),
+			h('span', { class: 'ne-count', text: String(count) }),
+		);
+
+		if (extra) {
+			extra.addEventListener('click', event => event.stopPropagation());
+			header.append(extra);
+		}
+
 		return h('section', { class: 'ne-section' },
-			h('div', { class: 'ne-section-header ne-section-header-static' },
-				h('span', { class: 'ne-section-title', text: title }),
-				h('span', { class: 'ne-count', text: String(count) }),
-				extra ?? null,
+			header,
+			h('div', { class: `ne-section-body${collapsed ? ' ne-hidden' : ''}` },
+				rows.length > 0 ? rows : h('div', { class: 'ne-section-empty', text: emptyHint }),
 			),
-			h('div', { class: 'ne-section-body' }, rows.length > 0 ? rows : h('div', { class: 'ne-section-empty', text: emptyHint })),
 		);
 	}
 

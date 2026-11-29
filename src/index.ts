@@ -16,7 +16,7 @@ import { readAppSettings, readBacklinksSettings, readGraphSettings, readIndexSet
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.2';
+const PLUGIN_VERSION = '0.7.3';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
@@ -66,6 +66,10 @@ joplin.plugins.register({
 					return;
 				}
 				if (key === 'ui.tree.expanded' && Array.isArray(value)) {
+					await joplin.settings.setValue(key, value);
+					return;
+				}
+				if (key === 'ui.trash.collapsed' && Array.isArray(value)) {
 					await joplin.settings.setValue(key, value);
 					return;
 				}

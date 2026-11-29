@@ -459,7 +459,9 @@ type TreeNode =
 ### 5.8 回收站与历史（M6）
 
 - 回收站列表：标题、原笔记本、删除时间、**到期时间与剩余天数**（过期标红）、恢复 / 永久删除
-- **排序**（纯前端）：回收站按删除时间/到期时间/标题；历史按版本时间
+- **排序**（纯前端）：默认「最快删除优先」（到期时间 ↑）；可选最晚删除、最近/最早删除、标题；
+  历史默认最新版本优先，可切换 ↑/↓
+- **折叠**：回收站 / 历史分组可折叠并持久化到 `ui.trash.collapsed`
 - **直接查看**：
   - 标题点击 → 面板内只读预览（`trash.preview`：`GET /notes/:id?include_deleted=1`，截断 4000 字符）
   - 👁 → `openItem(':/<id>')` 在 Joplin 中打开（可配合大纲查看，反链显示「回收站」提示）
@@ -492,6 +494,7 @@ type TreeNode =
   - unused → 显示 `updated_time + TTL` 的**最早**清理时间
   （`note_resources.last_seen_time` 未通过 API 暴露，UI 标注为「最早」）
 - 过滤器：全部 / 未引用 / 已引用 / 回收站引用 / 重复；删除后触发链接索引重建
+- **折叠**：「重复分组」整段 + 每个分组可折叠（会话内）
 
 ### 5.9.1 回收站 / 历史笔记在各功能中的行为
 
@@ -664,6 +667,7 @@ onStart:
 | `plugin-io.github.cs4375.notes-explorer.ui.activeFeature` | 上次打开的 Tab | 卸载插件（Joplin 清理） |
 | `plugin-io.github.cs4375.notes-explorer.ui.toc.collapsed` | 大纲折叠状态 | 同上 |
 | `plugin-io.github.cs4375.notes-explorer.ui.tree.expanded` | 目录树展开状态 | 同上 |
+| `plugin-io.github.cs4375.notes-explorer.ui.trash.collapsed` | 回收站/历史折叠状态 | 同上 |
 
 管理类写入（仅显式操作，全部经确认）：
 

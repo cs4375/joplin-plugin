@@ -10,6 +10,7 @@ export interface UiState {
 	activeFeature: string;
 	tocCollapsed: Record<string, string[]>;
 	treeExpanded: string[];
+	trashCollapsed: string[];
 }
 
 export interface AppSettings {
