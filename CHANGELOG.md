@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.7] - 2026-11-29
+
+### Changed
+
+- 历史版本默认改为**最快删除优先**：分组和组内版本都按自动整理时间排序，最接近被删除的版本排在最前，便于人工确认是否处理
+
 ## [0.7.6] - 2026-11-29
 
 ### Added
@@ -14,7 +20,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) and
 ### Changed
 
 - 历史版本加载增加短时缓存，避免每次切换笔记都重新扫描全部 revisions
-- 历史版本默认改为**最快删除优先**：分组和组内版本都按自动整理时间排序，最接近被删除的版本排在最前，便于人工确认是否处理
 
 ## [0.7.5] - 2026-11-29
 
