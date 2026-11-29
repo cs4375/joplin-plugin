@@ -17,6 +17,9 @@ export class TrashView implements View {
 	private meta: ViewMeta | null = null;
 	private listEl!: HTMLElement;
 	private emptyEl!: HTMLElement;
+	private previews = new Map<string, { body: string; truncated: boolean }>();
+	private previewLoading = new Set<string>();
+	private openPreviewId: string | null = null;
 	private footerEl!: HTMLElement;
 	private statsEl!: HTMLElement;
 
@@ -78,6 +81,63 @@ export class TrashView implements View {
 		} catch (error) {
 			this.footerEl.textContent = `清空失败：${error instanceof Error ? error.message : String(error)}`;
 		}
+	}
+
+	private async openInJoplin(noteId: string): Promise<void> {
+		try {
+			await this.ctx.request('trash.open', { noteId });
+		} catch (error) {
+			this.footerEl.textContent = `打开失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
+	private togglePreview(noteId: string): void {
+		if (this.openPreviewId === noteId) {
+			this.openPreviewId = null;
+			this.render();
+			return;
+		}
+
+		this.openPreviewId = noteId;
+		void this.ensurePreview(noteId);
+		this.render();
+	}
+
+	private async ensurePreview(noteId: string): Promise<void> {
+		if (this.previews.has(noteId) || this.previewLoading.has(noteId)) return;
+
+		this.previewLoading.add(noteId);
+		try {
+			const data = await this.ctx.request<{ body: string; truncated: boolean }>('trash.preview', { noteId });
+			this.previews.set(noteId, { body: data.body, truncated: data.truncated });
+		} catch (error) {
+			this.footerEl.textContent = `无法预览：${error instanceof Error ? error.message : String(error)}`;
+		} finally {
+			this.previewLoading.delete(noteId);
+			this.render();
+		}
+	}
+
+	private renderPreview(noteId: string): HTMLElement | null {
+		if (this.openPreviewId !== noteId) return null;
+
+		const preview = this.previews.get(noteId);
+		if (!preview) {
+			return h('div', { class: 'ne-preview ne-preview-loading', text: this.previewLoading.has(noteId) ? '正在读取…' : '预览不可用' });
+		}
+
+		return h('div', { class: 'ne-preview-wrap' },
+			h('pre', { class: 'ne-preview', text: preview.body || '（空笔记）' }),
+			h('div', { class: 'ne-row-meta-row' },
+				preview.truncated ? h('span', { class: 'ne-row-meta', text: '仅显示前 4000 字符' }) : null,
+				h('button', {
+					class: 'ne-btn ne-btn-small',
+					type: 'button',
+					text: '在 Joplin 中打开',
+					onClick: () => { void this.openInJoplin(noteId); },
+				}),
+			),
+		);
 	}
 
 	private async restore(noteId: string): Promise<void> {
@@ -195,6 +255,14 @@ export class TrashView implements View {
 			onClick: () => { void this.restore(note.id); },
 		});
 
+		const openButton = h('button', {
+			class: 'ne-icon-btn',
+			type: 'button',
+			title: '在 Joplin 中打开（只读查看）',
+			text: '👁',
+			onClick: () => { void this.openInJoplin(note.id); },
+		});
+
 		const deleteButton = h('button', {
 			class: 'ne-icon-btn ne-icon-btn-danger',
 			type: 'button',
@@ -205,7 +273,14 @@ export class TrashView implements View {
 
 		return h('div', { class: 'ne-row ne-row-block ne-trash-row' },
 			h('div', { class: 'ne-row-title-row' },
-				h('span', { class: 'ne-row-title', text: note.title || '(无标题)' }),
+				h('button', {
+					class: 'ne-link-btn ne-trash-title',
+					type: 'button',
+					title: '点击预览内容',
+					text: note.title || '(无标题)',
+					onClick: () => this.togglePreview(note.id),
+				}),
+				openButton,
 				restoreButton,
 				deleteButton,
 			),
@@ -213,6 +288,7 @@ export class TrashView implements View {
 				h('span', { class: 'ne-row-meta', text: `${note.folderTitle} · 删除于 ${formatDateTime(note.deletedTime)}` }),
 			),
 			h('div', { class: 'ne-row-meta-row' }, badge),
+			this.renderPreview(note.id),
 		);
 	}
 

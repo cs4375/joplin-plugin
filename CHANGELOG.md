@@ -16,6 +16,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) and
 - 「合并引用并删除」：预检后改写笔记中的引用，再删除副本（失败则保留）
 - 重复筛选与「重复 ×N」标记
 - **独立窗口**：面板右上角 ⧉ 把 Explorer 弹出为独立窗口，与面板共享状态和事件
+- 回收站支持**直接查看**：点击标题在面板内预览正文，👁 在 Joplin 中打开
+- 所有破坏性操作统一二次确认；清空回收站为「插件确认 + Joplin 确认」两次
 
 ### Changed
 

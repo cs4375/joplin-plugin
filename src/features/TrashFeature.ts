@@ -69,8 +69,22 @@ export class TrashFeature implements Feature {
 			await this.refresh(ctx, true);
 			return { deleted: true };
 		},
+		'trash.open': async (params, ctx) => {
+			const noteId = requireString(params.noteId, 'noteId');
+			await ctx.adapter.openNote(noteId);
+			return { opened: true };
+		},
+		'trash.preview': async (params, ctx) => {
+			const noteId = requireString(params.noteId, 'noteId');
+			const preview = await ctx.adapter.notePreview(noteId);
+			if (!preview) throw new Error('无法读取该笔记内容');
+			return preview;
+		},
 		'trash.empty': async (_params, ctx) => {
-			// The Joplin command shows its own confirmation dialog.
+			// Our own confirmation first, then Joplin's own confirmation dialog.
+			const ok = await ctx.adapter.confirm('清空回收站会永久删除其中所有笔记与笔记本，且无法恢复。继续？', '继续');
+			if (!ok) return { emptied: false };
+
 			await ctx.adapter.emptyTrash();
 			await this.refresh(ctx, true);
 			return { emptied: true };
