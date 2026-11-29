@@ -84,6 +84,34 @@ export function ancestorFolderIds(folders: FolderInfo[], folderId: string): stri
 	return chain;
 }
 
+/**
+ * Returns `folderId` and every descendant id, parents before children.
+ *
+ * Used when restoring a trashed notebook: the notebook and its full subtree
+ * (including nested notebooks) must be restored together.
+ */
+export function folderSubtreeIds(folders: FolderInfo[], folderId: string): string[] {
+	const children = new Map<string, string[]>();
+	for (const folder of folders) {
+		if (!folder.parentId || folder.parentId === folder.id) continue;
+		const list = children.get(folder.parentId) ?? [];
+		list.push(folder.id);
+		children.set(folder.parentId, list);
+	}
+
+	const output: string[] = [];
+	const seen = new Set<string>();
+	const visit = (id: string): void => {
+		if (seen.has(id)) return;
+		seen.add(id);
+		output.push(id);
+		for (const child of children.get(id) ?? []) visit(child);
+	};
+
+	visit(folderId);
+	return output;
+}
+
 /** Human readable path such as `Projects / Archive / 2023`. */
 export function folderPath(folders: FolderInfo[], folderId: string): string {
 	const byId = new Map(folders.map(folder => [folder.id, folder]));

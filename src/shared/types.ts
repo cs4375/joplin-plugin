@@ -209,6 +209,17 @@ export interface TrashNote {
 	expired: boolean;
 }
 
+export interface TrashFolder {
+	id: string;
+	title: string;
+	parentId: string;
+	/** Human readable path of the parent notebook, or `（根目录）` for a root notebook. */
+	parentTitle: string;
+	deletedTime: number;
+	purgeAt: number | null;
+	expired: boolean;
+}
+
 export interface TrashPolicy {
 	autoDeletionEnabled: boolean;
 	ttlDays: number;
@@ -224,6 +235,7 @@ export interface RevisionInfo {
 
 export interface TrashState {
 	notes: TrashNote[];
+	folders: TrashFolder[];
 	policy: TrashPolicy;
 	revisionsNoteId: string | null;
 	revisionsNoteTitle: string;
