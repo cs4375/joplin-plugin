@@ -723,3 +723,35 @@ body {
 	color: var(--ne-faded);
 	font-family: inherit;
 }
+
+/* Relink report */
+
+.ne-relink-summary {
+	padding: 2px 0 6px;
+}
+
+.ne-relink-note {
+	padding: 4px 0;
+	border-top: 1px dashed var(--ne-divider);
+}
+
+.ne-relink-note:first-of-type {
+	border-top: 0;
+}
+
+.ne-relink-diff {
+	font-family: var(--joplin-monospace-font-family, monospace);
+	font-size: 0.78em;
+	line-height: 1.4;
+	padding: 2px 0 2px 8px;
+}
+
+.ne-diff-before {
+	color: var(--joplin-color-error, #c5221f);
+	overflow-wrap: anywhere;
+}
+
+.ne-diff-after {
+	color: var(--joplin-color-correct, #2e7d32);
+	overflow-wrap: anywhere;
+}

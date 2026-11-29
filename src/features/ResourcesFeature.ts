@@ -4,11 +4,11 @@ import { summarizeResources } from '../core/resourceSummary';
 import { groupDuplicates } from '../core/resourceDuplicates';
 import { fileSize, hashFile, MAX_HASH_BYTES } from '../core/resourceFingerprint';
 import { parseNoteLinks } from '../core/LinkParser';
-import { replaceResourceLinks } from '../core/relink';
+import { planRelink, RelinkPlan } from '../core/relink';
 import { Feature, FeatureContext, RpcHandler } from './Feature';
 import { Logger } from '../logger';
 import { BacklinksFeature } from './BacklinksFeature';
-import { DuplicateScan, ResourceItem, ResourceRef, ResourceRisk, ResourcesState } from '../shared/types';
+import { DuplicateScan, RelinkNoteChange, RelinkReport, ResourceItem, ResourceRef, ResourceRisk, ResourcesState } from '../shared/types';
 
 const MAX_ITEMS = 2000;
 const TRASH_USAGE_TTL = 15_000;
@@ -40,6 +40,7 @@ export class ResourcesFeature implements Feature {
 	private actualSizes = new Map<string, number>();
 	private trashUsage: Map<string, { id: string; title: string }[]> | null = null;
 	private trashUsageAt = 0;
+	private lastRelink: RelinkReport | null = null;
 
 	constructor(
 		private adapter: JoplinAdapter,
@@ -125,108 +126,43 @@ export class ResourcesFeature implements Feature {
 			return { deleted: true };
 		},
 
+		'resources.relinkOnly': async (params, ctx) => {
+			const { deleteId, keepId } = readRelinkParams(params);
+
+			const prepared = await this.prepareRelink(ctx, deleteId, keepId);
+			const totalLinks = prepared.plans.reduce((sum, entry) => sum + entry.plan.count, 0);
+
+			const ok = await ctx.adapter.confirm(
+				`把 ${prepared.plans.length} 篇笔记中的 ${totalLinks} 处引用从「${prepared.deleteTitle}」改为「${prepared.keepTitle}」？\n\n只改引用，旧附件会保留。会修改笔记正文（历史记录可找回旧版本）。`,
+				'仅合并引用',
+			);
+			if (!ok) return { relinked: 0, deleted: false, report: null };
+
+			const result = await this.applyRelink(ctx, prepared, false);
+			await this.refreshAfterRelink(ctx, result.report);
+			return { relinked: result.report.relinkedNotes, deleted: false, report: result.report, failed: result.failed };
+		},
+
 		/**
 		 * Rewrites every reference to `deleteId` so it points at `keepId`, then deletes
 		 * `deleteId`. Preflights all notes first: if any note is locked/encrypted or cannot
 		 * be rewritten, nothing is changed.
 		 */
 		'resources.relinkAndDelete': async (params, ctx) => {
-			const deleteId = typeof params.deleteId === 'string' ? params.deleteId : '';
-			const keepId = typeof params.keepId === 'string' ? params.keepId : '';
-			if (!deleteId || !keepId || deleteId === keepId) throw new Error('参数无效');
+			const { deleteId, keepId } = readRelinkParams(params);
 
-			await this.backlinks.ensureIndex(ctx);
-			const index = this.backlinks.getIndex();
-			const refs = index.getIncoming(deleteId).filter(ref => index.hasNote(ref.sourceId));
-			const noteIds = Array.from(new Set(refs.map(ref => ref.sourceId)));
-			if (noteIds.length === 0) throw new Error('该附件没有被笔记引用，可直接删除');
-
-			const plans: { noteId: string; body: string; count: number }[] = [];
-			const blocked: string[] = [];
-
-			for (const noteId of noteIds) {
-				const note = await ctx.adapter.noteForEditing(noteId);
-				if (!note || note.locked || note.encrypted) {
-					blocked.push(index.getNote(noteId)?.title ?? noteId);
-					continue;
-				}
-				const { body, count } = replaceResourceLinks(note.body, deleteId, keepId);
-				if (count === 0) {
-					blocked.push(index.getNote(noteId)?.title ?? noteId);
-					continue;
-				}
-				plans.push({ noteId, body, count });
-			}
-
-			if (blocked.length > 0) {
-				throw new Error(`有 ${blocked.length} 篇笔记无法自动改链（锁定/加密/未找到引用），已中止，不会删除任何文件：${blocked.slice(0, 5).join('、')}`);
-			}
-
-			const totalLinks = plans.reduce((sum, plan) => sum + plan.count, 0);
-			const deleteTitle = this.duplicates?.groups
-				.flatMap(group => group.items)
-				.find(item => item.id === deleteId)?.title ?? deleteId.slice(0, 8);
-			const keepTitle = this.duplicates?.groups
-				.flatMap(group => group.items)
-				.find(item => item.id === keepId)?.title ?? keepId.slice(0, 8);
+			const prepared = await this.prepareRelink(ctx, deleteId, keepId);
+			const totalLinks = prepared.plans.reduce((sum, entry) => sum + entry.plan.count, 0);
 
 			const ok = await ctx.adapter.confirm(
-				`把 ${plans.length} 篇笔记中的 ${totalLinks} 处引用从「${deleteTitle}」改为「${keepTitle}」，然后删除「${deleteTitle}」？\n\n这会修改笔记正文；Joplin 的历史记录仍可找回旧版本。`,
+				`把 ${prepared.plans.length} 篇笔记中的 ${totalLinks} 处引用从「${prepared.deleteTitle}」改为「${prepared.keepTitle}」，然后删除「${prepared.deleteTitle}」？\n\n这会修改笔记正文；Joplin 的历史记录仍可找回旧版本。`,
 				'改链并删除',
 			);
-			if (!ok) return { relinked: 0, deleted: false };
+			if (!ok) return { relinked: 0, deleted: false, report: null };
 
-			let relinked = 0;
-			for (const plan of plans) {
-				try {
-					await ctx.adapter.updateNoteBody(plan.noteId, plan.body);
-					relinked++;
-				} catch (error) {
-					this.logger.warn(`could not relink note ${plan.noteId}`, error);
-				}
-			}
-
-			if (relinked !== plans.length) {
-				// Do not delete if some notes could not be updated - that would break them.
-				this.invalidateAfterMutation();
-				this.backlinks.scheduleRebuild(ctx);
-				await this.broadcastState(ctx);
-				throw new Error(`只有 ${relinked}/${plans.length} 篇笔记改链成功，已保留附件未删除`);
-			}
-
-			await ctx.adapter.deleteResource(deleteId);
-			this.invalidateAfterMutation();
-			this.backlinks.scheduleRebuild(ctx);
-			await this.broadcastState(ctx);
-			return { relinked, deleted: true };
-		},
-
-		'resources.deleteUnused': async (_params, ctx) => {
-			const state = await this.buildState(ctx, true);
-			const unused = state.items.filter(item => item.cleanupSafe);
-			if (unused.length === 0) return { deleted: 0 };
-
-			const bytes = unused.reduce((sum, item) => sum + item.size, 0);
-			const ok = await ctx.adapter.confirm(
-				`删除 ${unused.length} 个未被任何笔记（含回收站）引用的附件？\n共 ${formatSize(bytes)}，此操作不可恢复。`,
-				'全部删除',
-			);
-			if (!ok) return { deleted: 0 };
-
-			let deleted = 0;
-			for (const item of unused) {
-				try {
-					await ctx.adapter.deleteResource(item.id);
-					deleted++;
-				} catch (error) {
-					this.logger.warn(`could not delete resource ${item.id}`, error);
-				}
-			}
-
-			this.invalidateAfterMutation();
-			this.backlinks.scheduleRebuild(ctx);
-			await this.broadcastState(ctx);
-			return { deleted };
+			const result = await this.applyRelink(ctx, prepared, true);
+			await this.refreshAfterRelink(ctx, result.report);
+			return { relinked: result.report.relinkedNotes, deleted: result.report.deleted, report: result.report, failed: result.failed };
 		},
 
 		'resources.openNote': async (params, ctx) => {
@@ -361,6 +297,111 @@ export class ResourcesFeature implements Feature {
 		return this.duplicates;
 	}
 
+	private async prepareRelink(ctx: FeatureContext, deleteId: string, keepId: string): Promise<{
+		deleteId: string;
+		keepId: string;
+		deleteTitle: string;
+		keepTitle: string;
+		plans: { noteId: string; noteTitle: string; plan: RelinkPlan }[];
+	}> {
+		await this.backlinks.ensureIndex(ctx);
+		const index = this.backlinks.getIndex();
+
+		const refs = index.getIncoming(deleteId).filter(ref => index.hasNote(ref.sourceId));
+		const noteIds = Array.from(new Set(refs.map(ref => ref.sourceId)));
+		if (noteIds.length === 0) throw new Error('该附件没有被笔记引用，可直接删除');
+
+		const plans: { noteId: string; noteTitle: string; plan: RelinkPlan }[] = [];
+		const blocked: string[] = [];
+
+		for (const noteId of noteIds) {
+			const note = await ctx.adapter.noteForEditing(noteId);
+			const noteTitle = index.getNote(noteId)?.title ?? noteId;
+			if (!note || note.locked || note.encrypted) {
+				blocked.push(noteTitle);
+				continue;
+			}
+			const plan = planRelink(note.body, deleteId, keepId);
+			if (plan.count === 0) {
+				blocked.push(noteTitle);
+				continue;
+			}
+			plans.push({ noteId, noteTitle, plan });
+		}
+
+		if (blocked.length > 0) {
+			throw new Error(`有 ${blocked.length} 篇笔记无法自动改链（锁定/加密/未找到引用），已中止，不会修改任何笔记：${blocked.slice(0, 5).join('、')}`);
+		}
+
+		const deleteTitle = this.duplicates?.groups
+			.flatMap(group => group.items)
+			.find(item => item.id === deleteId)?.title ?? index.getResource(deleteId)?.title ?? deleteId.slice(0, 8);
+		const keepTitle = this.duplicates?.groups
+			.flatMap(group => group.items)
+			.find(item => item.id === keepId)?.title ?? index.getResource(keepId)?.title ?? keepId.slice(0, 8);
+
+		return { deleteId, keepId, deleteTitle, keepTitle, plans };
+	}
+
+	private async applyRelink(
+		ctx: FeatureContext,
+		prepared: { deleteId: string; keepId: string; deleteTitle: string; keepTitle: string; plans: { noteId: string; noteTitle: string; plan: RelinkPlan }[] },
+		deleteOld: boolean,
+	): Promise<{ report: RelinkReport; failed: number }> {
+		const notes: RelinkNoteChange[] = [];
+		let failed = 0;
+
+		for (const entry of prepared.plans) {
+			try {
+				await ctx.adapter.updateNoteBody(entry.noteId, entry.plan.body);
+				notes.push({
+					noteId: entry.noteId,
+					noteTitle: entry.noteTitle,
+					count: entry.plan.count,
+					lines: entry.plan.changes.map(change => change.line),
+					before: entry.plan.changes.map(change => change.before),
+					after: entry.plan.changes.map(change => change.after),
+				});
+			} catch (error) {
+				failed++;
+				this.logger.warn(`could not relink note ${entry.noteId}`, error);
+			}
+		}
+
+		let deleted = false;
+		if (deleteOld && failed === 0 && notes.length > 0) {
+			try {
+				await ctx.adapter.deleteResource(prepared.deleteId);
+				deleted = true;
+			} catch (error) {
+				this.logger.warn(`could not delete resource ${prepared.deleteId}`, error);
+			}
+		}
+
+		const report: RelinkReport = {
+			deleteId: prepared.deleteId,
+			keepId: prepared.keepId,
+			deleteTitle: prepared.deleteTitle,
+			keepTitle: prepared.keepTitle,
+			notes,
+			totalLinks: notes.reduce((sum, note) => sum + note.count, 0),
+			relinkedNotes: notes.length,
+			deleted,
+			failedNotes: failed,
+			at: Date.now(),
+		};
+
+		return { report, failed };
+	}
+
+	private async refreshAfterRelink(ctx: FeatureContext, report: RelinkReport): Promise<void> {
+		this.lastRelink = report;
+		this.invalidateAfterMutation();
+		this.lastRelink = report;
+		this.backlinks.scheduleRebuild(ctx);
+		await this.broadcastState(ctx);
+	}
+
 	private async buildState(ctx: FeatureContext, force = false): Promise<ResourcesState> {
 		if (!force && this.cache && Date.now() - this.cache.at < this.cacheTtl) return this.cache.state;
 
@@ -440,12 +481,20 @@ export class ResourcesFeature implements Feature {
 				duplicateWasted: this.duplicates?.wasted ?? 0,
 			},
 			duplicates: this.duplicates,
+			lastRelink: this.lastRelink,
 			truncated: withDetails.length > MAX_ITEMS,
 		};
 
 		this.cache = { state, at: Date.now() };
 		return state;
 	}
+}
+
+function readRelinkParams(params: Record<string, unknown>): { deleteId: string; keepId: string } {
+	const deleteId = typeof params.deleteId === 'string' ? params.deleteId : '';
+	const keepId = typeof params.keepId === 'string' ? params.keepId : '';
+	if (!deleteId || !keepId || deleteId === keepId) throw new Error('参数无效');
+	return { deleteId, keepId };
 }
 
 function formatSize(bytes: number): string {

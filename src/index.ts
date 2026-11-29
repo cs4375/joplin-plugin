@@ -16,7 +16,7 @@ import { readAppSettings, readBacklinksSettings, readGraphSettings, readIndexSet
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.0';
+const PLUGIN_VERSION = '0.7.1';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
