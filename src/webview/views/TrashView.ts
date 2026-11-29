@@ -1,15 +1,20 @@
-import { RevisionInfo, TrashNote, TrashState } from '../../shared/types';
+import { RevisionInfo, TrashFolder, TrashNote, TrashState } from '../../shared/types';
 import { DAY_MS, daysLeft, formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
 
 const EMPTY_STATE: TrashState = {
 	notes: [],
+	folders: [],
 	policy: { autoDeletionEnabled: true, ttlDays: 90, revisionsEnabled: true, revisionTtlDays: 90 },
 	revisionsNoteId: null,
 	revisionsNoteTitle: '',
 	revisions: [],
 };
+
+type TrashEntry =
+	| { kind: 'folder'; folder: TrashFolder }
+	| { kind: 'note'; note: TrashNote };
 
 export class TrashView implements View {
 	private ctx!: ViewContext;
@@ -126,14 +131,21 @@ export class TrashView implements View {
 		}, 400);
 	}
 
-	private sortedTrashNotes(): TrashNote[] {
-		const notes = this.state.notes.slice();
+	private sortedTrashEntries(): TrashEntry[] {
+		const entries: TrashEntry[] = [
+			...this.state.folders.map(folder => ({ kind: 'folder' as const, folder })),
+			...this.state.notes.map(note => ({ kind: 'note' as const, note })),
+		];
+		const deletedTime = (entry: TrashEntry): number => entry.kind === 'folder' ? entry.folder.deletedTime : entry.note.deletedTime;
+		const purgeAt = (entry: TrashEntry): number | null => entry.kind === 'folder' ? entry.folder.purgeAt : entry.note.purgeAt;
+		const title = (entry: TrashEntry): string => entry.kind === 'folder' ? entry.folder.title : entry.note.title;
+
 		switch (this.trashSort) {
-			case 'deleted-asc': return notes.sort((a, b) => a.deletedTime - b.deletedTime);
-			case 'purge-asc': return notes.sort((a, b) => (a.purgeAt ?? Infinity) - (b.purgeAt ?? Infinity));
-			case 'purge-desc': return notes.sort((a, b) => (b.purgeAt ?? -Infinity) - (a.purgeAt ?? -Infinity));
-			case 'title': return notes.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
-			default: return notes.sort((a, b) => b.deletedTime - a.deletedTime);
+			case 'deleted-asc': return entries.sort((a, b) => deletedTime(a) - deletedTime(b));
+			case 'purge-asc': return entries.sort((a, b) => (purgeAt(a) ?? Infinity) - (purgeAt(b) ?? Infinity));
+			case 'purge-desc': return entries.sort((a, b) => (purgeAt(b) ?? -Infinity) - (purgeAt(a) ?? -Infinity));
+			case 'title': return entries.sort((a, b) => title(a).localeCompare(title(b)));
+			default: return entries.sort((a, b) => deletedTime(b) - deletedTime(a));
 		}
 	}
 
@@ -230,9 +242,27 @@ export class TrashView implements View {
 		}
 	}
 
+	private async restoreFolder(folderId: string): Promise<void> {
+		try {
+			await this.ctx.request('trash.restoreFolder', { folderId });
+			await this.reload();
+		} catch (error) {
+			this.footerEl.textContent = `恢复失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
 	private async remove(noteId: string): Promise<void> {
 		try {
 			await this.ctx.request('trash.delete', { noteId });
+			await this.reload();
+		} catch (error) {
+			this.footerEl.textContent = `删除失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
+	private async removeFolder(folderId: string): Promise<void> {
+		try {
+			await this.ctx.request('trash.deleteFolder', { folderId });
 			await this.reload();
 		} catch (error) {
 			this.footerEl.textContent = `删除失败：${error instanceof Error ? error.message : String(error)}`;
@@ -270,12 +300,14 @@ export class TrashView implements View {
 		const state = this.state;
 		const fragment = document.createDocumentFragment();
 
-		const trashNotes = this.sortedTrashNotes();
+		const trashEntries = this.sortedTrashEntries();
 		fragment.append(this.renderSection(
 			'trash',
 			`回收站`,
-			state.notes.length,
-			trashNotes.map(note => this.renderTrashRow(note)),
+			state.notes.length + state.folders.length,
+			trashEntries.map(entry => entry.kind === 'folder'
+				? this.renderTrashFolderRow(entry.folder)
+				: this.renderTrashRow(entry.note)),
 			'回收站是空的',
 		));
 
@@ -300,11 +332,18 @@ export class TrashView implements View {
 
 		this.listEl.replaceChildren(fragment);
 
-		this.statsEl.textContent = state.notes.length > 0 ? `${state.notes.length} 篇在回收站` : '';
-		this.emptyEl.textContent = state.notes.length === 0 && state.revisions.length === 0 ? '' : '';
+		this.statsEl.textContent = this.renderStats();
+		this.emptyEl.textContent = state.notes.length === 0 && state.folders.length === 0 && state.revisions.length === 0 ? '' : '';
 		this.emptyEl.classList.add('ne-hidden');
 
 		this.renderFooter();
+	}
+
+	private renderStats(): string {
+		const parts: string[] = [];
+		if (this.state.folders.length > 0) parts.push(`${this.state.folders.length} 个笔记本`);
+		if (this.state.notes.length > 0) parts.push(`${this.state.notes.length} 篇笔记`);
+		return parts.length > 0 ? `${parts.join(' · ')}在回收站` : '';
 	}
 
 	private renderSection(key: string, title: string, count: number, rows: HTMLElement[], emptyHint: string, extra?: HTMLElement): HTMLElement {
@@ -335,18 +374,6 @@ export class TrashView implements View {
 	}
 
 	private renderTrashRow(note: TrashState['notes'][number]): HTMLElement {
-		const left = daysLeft(note.purgeAt);
-		const purgeText = note.purgeAt === null
-			? '不会自动删除'
-			: note.expired
-				? '已过期 · 下次清理时删除'
-				: `约 ${left} 天后自动删除（${formatDateTime(note.purgeAt)}）`;
-
-		const badge = h('span', {
-			class: `ne-badge${note.expired ? ' ne-badge-danger' : ''}`,
-			text: purgeText,
-		});
-
 		const restoreButton = h('button', {
 			class: 'ne-icon-btn',
 			type: 'button',
@@ -387,9 +414,53 @@ export class TrashView implements View {
 			h('div', { class: 'ne-row-meta-row' },
 				h('span', { class: 'ne-row-meta', text: `${note.folderTitle} · 删除于 ${formatDateTime(note.deletedTime)}` }),
 			),
-			h('div', { class: 'ne-row-meta-row' }, badge),
+			h('div', { class: 'ne-row-meta-row' }, this.renderPurgeBadge(note.purgeAt, note.expired)),
 			this.renderPreview(note.id),
 		);
+	}
+
+	private renderTrashFolderRow(folder: TrashFolder): HTMLElement {
+		const restoreButton = h('button', {
+			class: 'ne-icon-btn',
+			type: 'button',
+			title: '恢复笔记本（含子笔记本与其中笔记）',
+			text: '↩',
+			onClick: () => { void this.restoreFolder(folder.id); },
+		});
+
+		const deleteButton = h('button', {
+			class: 'ne-icon-btn ne-icon-btn-danger',
+			type: 'button',
+			title: '永久删除笔记本及其内容',
+			text: '✕',
+			onClick: () => { void this.removeFolder(folder.id); },
+		});
+
+		return h('div', { class: 'ne-row ne-row-block ne-trash-row' },
+			h('div', { class: 'ne-row-title-row' },
+				h('span', { class: 'ne-tree-icon', text: '📁', 'aria-hidden': 'true' }),
+				h('span', { class: 'ne-row-title', text: folder.title || '(未命名笔记本)' }),
+				restoreButton,
+				deleteButton,
+			),
+			h('div', { class: 'ne-row-meta-row' },
+				h('span', { class: 'ne-row-meta', text: `笔记本 · ${folder.parentTitle} · 删除于 ${formatDateTime(folder.deletedTime)}` }),
+			),
+			h('div', { class: 'ne-row-meta-row' }, this.renderPurgeBadge(folder.purgeAt, folder.expired)),
+		);
+	}
+
+	private renderPurgeBadge(purgeAt: number | null, expired: boolean): HTMLElement {
+		const left = daysLeft(purgeAt);
+		const purgeText = purgeAt === null
+			? '不会自动删除'
+			: expired
+				? '已过期 · 下次清理时删除'
+				: `约 ${left} 天后自动删除（${formatDateTime(purgeAt)}）`;
+		return h('span', {
+			class: `ne-badge${expired ? ' ne-badge-danger' : ''}`,
+			text: purgeText,
+		});
 	}
 
 	private renderRevisionRow(revision: TrashState['revisions'][number], index: number, noteId: string): HTMLElement {

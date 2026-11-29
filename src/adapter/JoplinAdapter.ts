@@ -349,6 +349,14 @@ export class JoplinAdapter {
 		await joplin.data.delete(['notes', noteId], { permanent: '1' });
 	}
 
+	async restoreFolder(folderId: string): Promise<void> {
+		await joplin.data.put(['folders', folderId], null, { deleted_time: 0 });
+	}
+
+	async deleteFolderPermanently(folderId: string): Promise<void> {
+		await joplin.data.delete(['folders', folderId], { permanent: '1' });
+	}
+
 	/** Revision list of one note (the API has no per-note filter, so the pages are filtered locally). */
 	async listRevisions(noteId: string): Promise<{ id: string; updatedTime: number }[]> {
 		const output: { id: string; updatedTime: number }[] = [];

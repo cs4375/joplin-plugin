@@ -1,9 +1,10 @@
 import { JoplinAdapter } from '../adapter/JoplinAdapter';
+import { folderPath, folderSubtreeIds } from '../core/NotebookTree';
 import { DAY_MS, daysLeft, isExpired, purgeTime } from '../core/retention';
 import { Feature, FeatureContext, RpcHandler } from './Feature';
 import { Logger } from '../logger';
 import { BacklinksFeature } from './BacklinksFeature';
-import { RevisionInfo, TrashNote, TrashPolicy, TrashState } from '../shared/types';
+import { RevisionInfo, TrashFolder, TrashNote, TrashPolicy, TrashState } from '../shared/types';
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
 	const parsed = typeof value === 'number' ? value : Number(value);
@@ -48,11 +49,43 @@ export class TrashFeature implements Feature {
 			const folders = await ctx.adapter.listFolders(true);
 			const parent = folders.find(folder => folder.id === note.parentId);
 			if (parent && parent.deletedTime > 0) {
-				throw new Error('所属笔记本也在回收站，请先在 Joplin 中恢复该笔记本');
+				throw new Error('所属笔记本也在回收站，请先在回收站中恢复该笔记本');
 			}
 
 			await ctx.adapter.restoreNote(noteId);
 			this.logger.info(`restored note ${noteId}`);
+			this.backlinks.scheduleRebuild(ctx);
+			await this.refresh(ctx, true);
+			return { restored: true };
+		},
+		'trash.restoreFolder': async (params, ctx) => {
+			const folderId = requireString(params.folderId, 'folderId');
+			const folders = await ctx.adapter.listFolders(true);
+			const folder = folders.find(entry => entry.id === folderId);
+			if (!folder || folder.deletedTime <= 0) throw new Error('回收站中找不到该笔记本');
+
+			const parent = folders.find(entry => entry.id === folder.parentId);
+			if (parent && parent.deletedTime > 0) {
+				throw new Error('上级笔记本也在回收站，请先恢复上级笔记本');
+			}
+
+			const subtree = folderSubtreeIds(folders, folderId);
+			const notes = await ctx.adapter.trashNotes();
+
+			// Resetting `deleted_time` through the data API only restores the notebook
+			// itself, so restore the nested notebooks and their notes explicitly.
+			const byId = new Map(folders.map(entry => [entry.id, entry]));
+			for (const id of subtree) {
+				const entry = byId.get(id);
+				if (entry && entry.deletedTime > 0) await ctx.adapter.restoreFolder(id);
+			}
+
+			const subtreeIds = new Set(subtree);
+			for (const note of notes) {
+				if (subtreeIds.has(note.parentId)) await ctx.adapter.restoreNote(note.id);
+			}
+
+			this.logger.info(`restored folder ${folderId} (${subtree.length} notebooks)`);
 			this.backlinks.scheduleRebuild(ctx);
 			await this.refresh(ctx, true);
 			return { restored: true };
@@ -66,6 +99,18 @@ export class TrashFeature implements Feature {
 
 			await ctx.adapter.deleteNotePermanently(noteId);
 			this.logger.info(`permanently deleted note ${noteId}`);
+			await this.refresh(ctx, true);
+			return { deleted: true };
+		},
+		'trash.deleteFolder': async (params, ctx) => {
+			const folderId = requireString(params.folderId, 'folderId');
+			const folder = await this.findFolder(ctx, folderId);
+			const title = folder?.title ?? folderId;
+			const ok = await ctx.adapter.confirm(`永久删除笔记本「${title}」及其子笔记本与笔记？此操作不可恢复。`, '永久删除');
+			if (!ok) return { deleted: false };
+
+			await ctx.adapter.deleteFolderPermanently(folderId);
+			this.logger.info(`permanently deleted folder ${folderId}`);
 			await this.refresh(ctx, true);
 			return { deleted: true };
 		},
@@ -151,6 +196,11 @@ export class TrashFeature implements Feature {
 		return state.notes.find(note => note.id === noteId) ?? null;
 	}
 
+	private async findFolder(ctx: FeatureContext, folderId: string): Promise<TrashFolder | null> {
+		const state = await this.buildState(ctx);
+		return state.folders.find(folder => folder.id === folderId) ?? null;
+	}
+
 	private async buildState(ctx: FeatureContext): Promise<TrashState> {
 		const global = await ctx.adapter.globalValues([
 			'trash.autoDeletionEnabled',
@@ -173,6 +223,25 @@ export class TrashFeature implements Feature {
 
 		const folderTitles = new Map(folders.map(folder => [folder.id, folder]));
 		const now = Date.now();
+
+		const trashFolders: TrashFolder[] = folders
+			.filter(folder => folder.deletedTime > 0)
+			.map(folder => {
+				const parent = folderTitles.get(folder.parentId);
+				const parentPath = folderPath(folders, folder.parentId);
+				const purgeAt = policy.autoDeletionEnabled ? purgeTime(folder.deletedTime, policy.ttlDays, now) : null;
+				return {
+					id: folder.id,
+					title: folder.title,
+					parentId: folder.parentId,
+					parentTitle: parentPath
+						? (parent && parent.deletedTime > 0 ? `${parentPath}（已删除）` : parentPath)
+						: '（根目录）',
+					deletedTime: folder.deletedTime,
+					purgeAt,
+					expired: isExpired(purgeAt, now),
+				};
+			});
 
 		const trashNotes: TrashNote[] = notes.map(note => {
 			const folder = folderTitles.get(note.parentId);
@@ -205,6 +274,7 @@ export class TrashFeature implements Feature {
 
 		return {
 			notes: trashNotes,
+			folders: trashFolders,
 			policy,
 			revisionsNoteId: selected?.id ?? null,
 			revisionsNoteTitle: selected?.title ?? '',

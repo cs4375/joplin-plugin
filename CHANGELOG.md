@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- 回收站现在同时显示**笔记本**，支持恢复（连同子笔记本与其中笔记）和永久删除，
+  不再只列出笔记
+
 ## [0.7.4] - 2026-11-29
 
 ### Fixed
