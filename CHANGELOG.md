@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.1] - 2026-11-29
+
+### Added
+
+- 「仅合并引用」：把引用改到保留副本，但**不删除**旧附件
+- 合并引用报告：旧→新、影响笔记数与引用处数、每篇笔记的行号与
+  `- 修改前 / + 修改后` 逐行对比、是否删除旧附件、失败数
+
 ## [0.7.0] - 2026-11-29
 
 ### Added

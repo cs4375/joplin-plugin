@@ -1,4 +1,4 @@
-import { DuplicateGroup, DuplicateItem, DuplicateScan, ResourceItem, ResourcesState } from '../../shared/types';
+import { DuplicateGroup, DuplicateItem, DuplicateScan, RelinkReport, ResourceItem, ResourcesState } from '../../shared/types';
 import { daysLeft, formatBytes, formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
@@ -16,6 +16,7 @@ const EMPTY_STATE: ResourcesState = {
 		duplicateWasted: 0,
 	},
 	duplicates: null,
+	lastRelink: null,
 	truncated: false,
 };
 
@@ -189,6 +190,20 @@ export class ResourcesView implements View {
 		}
 	}
 
+	private async relinkOnly(group: DuplicateGroup, item: DuplicateItem): Promise<void> {
+		if (!group.keepId) return;
+		try {
+			const result = await this.ctx.request<{ report: RelinkReport | null; failed?: number }>('resources.relinkOnly', {
+				deleteId: item.id,
+				keepId: group.keepId,
+			});
+			await this.reload();
+			if (result?.failed) this.footerEl.textContent = `有 ${result.failed} 篇笔记改链失败，详见报告。`;
+		} catch (error) {
+			this.footerEl.textContent = `合并引用失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
 	private async deleteItem(item: ResourceItem): Promise<void> {
 		try {
 			await this.ctx.request('resources.delete', { resourceId: item.id });
@@ -221,6 +236,10 @@ export class ResourcesView implements View {
 		const items = this.visibleItems();
 		const fragment = document.createDocumentFragment();
 
+		if (this.state.lastRelink) {
+			fragment.append(this.renderRelinkReport(this.state.lastRelink));
+		}
+
 		if (this.state.duplicates && this.state.duplicates.groups.length > 0 && this.filter !== 'unused' && this.filter !== 'used' && this.filter !== 'trash') {
 			fragment.append(this.renderDuplicateGroups(this.state.duplicates));
 		}
@@ -245,6 +264,44 @@ export class ResourcesView implements View {
 		const safe = scan ? scan.groups.reduce((sum, group) => sum + group.safeDeleteCount, 0) : 0;
 		this.cleanupDuplicatesButton.disabled = !scan || safe === 0;
 		this.cleanupDuplicatesButton.textContent = safe > 0 ? `清理安全副本（${safe}）` : '清理安全副本';
+	}
+
+	private renderRelinkReport(report: RelinkReport): HTMLElement {
+		const rows = report.notes.map(note => h('div', { class: 'ne-relink-note' },
+			h('div', { class: 'ne-row-title-row' },
+				h('button', {
+					class: 'ne-link-btn',
+					type: 'button',
+					text: note.noteTitle,
+					onClick: () => { void this.openNote(note.noteId); },
+				}),
+				h('span', { class: 'ne-row-meta', text: `${note.count} 处 · 第 ${note.lines.join('、')} 行` }),
+			),
+			...note.before.map((before, index) => h('div', { class: 'ne-relink-diff' },
+				h('div', { class: 'ne-diff-before', text: `- ${before}` }),
+				h('div', { class: 'ne-diff-after', text: `+ ${note.after[index] ?? ''}` }),
+			)),
+		));
+
+		return h('section', { class: 'ne-section ne-relink-section' },
+			h('div', { class: 'ne-section-header ne-section-header-static' },
+				h('span', { class: 'ne-section-title', text: '合并引用报告' }),
+				h('span', {
+					class: `ne-badge${report.deleted ? '' : ' ne-badge-keep'}`,
+					text: report.deleted ? '已删除旧附件' : '旧附件已保留',
+				}),
+				report.failedNotes > 0 ? h('span', { class: 'ne-badge ne-badge-danger', text: `${report.failedNotes} 篇失败` }) : null,
+			),
+			h('div', { class: 'ne-section-body' },
+				h('div', { class: 'ne-row-meta-row ne-relink-summary' },
+					h('span', { class: 'ne-row-meta', text: `「${report.deleteTitle}」→「${report.keepTitle}」 · ${report.relinkedNotes} 篇笔记 / ${report.totalLinks} 处引用` }),
+				),
+				...rows,
+				h('div', { class: 'ne-row-meta-row' },
+					h('span', { class: 'ne-row-meta', text: `完成于 ${formatDateTime(report.at)}` }),
+				),
+			),
+		);
 	}
 
 	private renderDuplicateGroups(scan: DuplicateScan): HTMLElement {
@@ -290,6 +347,13 @@ export class ResourcesView implements View {
 		} else if (item.usedCount > 0) {
 			actions.push(h('button', {
 				class: 'ne-btn ne-btn-small',
+				type: 'button',
+				title: '只把引用改到保留副本，旧附件保留（会修改笔记正文）',
+				text: '仅合并引用',
+				onClick: () => { void this.relinkOnly(group, item); },
+			}));
+			actions.push(h('button', {
+				class: 'ne-btn ne-btn-small ne-btn-danger',
 				type: 'button',
 				title: '把引用改到保留副本，然后删除这个副本（会修改笔记正文）',
 				text: '合并引用并删除',

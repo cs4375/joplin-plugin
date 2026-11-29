@@ -477,9 +477,13 @@ type TreeNode =
 - **重复检测**：`resourcePath()` 读磁盘文件，**按实际文件大小预筛**，流式 SHA-256 分组；
   缺失或 >128MB 计入 skipped；分组给出保留建议（used > trash > 最新）、每个副本的引用详情、
   安全可删数量与可释放空间
-- **合并引用并删除**：两阶段——先预检全部引用笔记（锁定/加密/找不到引用则整体中止），
-  再逐篇读最新正文替换 `:/oldId`、`joplin://oldId`，全部成功后才删除旧附件；
-  会调用 `PUT /notes/:id { body }`，因此属于「显式管理写入」
+- **合并引用**（两种模式，均两阶段）：
+  - `relinkOnly`：只改引用，旧附件保留；
+  - `relinkAndDelete`：改链成功后删除旧附件（任一笔记失败则不删）；
+  - 预检所有引用笔记（锁定/加密/找不到引用则整体中止），逐篇读最新正文替换
+    `:/oldId`、`joplin://oldId`；`PUT /notes/:id { body }` 属于显式管理写入；
+  - 结果写入 `ResourcesState.lastRelink` 并在面板顶部展示报告：
+    旧→新、笔记数/引用处数、每篇笔记的行号与 `- 修改前 / + 修改后` 逐行对比、失败数
 - **清理时间**：used/trash → 不会自动清理；unused → 显示 `updated_time + TTL` 的**最早**清理时间
   （`note_resources.last_seen_time` 未通过 API 暴露，UI 标注为「最早」）
 - 过滤器：全部 / 未引用 / 已引用 / 回收站引用 / 重复；删除后触发链接索引重建
@@ -666,6 +670,7 @@ onStart:
 | 恢复历史版本 | 命令 `restoreNoteRevision` | 二次确认（当前内容先存为历史） |
 | 删除历史 | `DELETE /revisions/:id` / `DELETE /notes/:id/revisions` | 二次确认 |
 | 删除附件 | `DELETE /resources/:id` | 二次确认 |
+| 仅合并引用 | `PUT /notes/:id { body }` | 预检全部引用笔记 + 二次确认 |
 | 合并引用并删除 | `PUT /notes/:id { body }` + `DELETE /resources/:id` | 预检全部引用笔记 + 二次确认 |
 
 **所有破坏性操作都必须经过 `adapter.confirm()`**；`emptyTrash` 额外复用 Joplin 自身的确认框（共两次）。

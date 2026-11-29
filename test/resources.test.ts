@@ -145,3 +145,24 @@ test('replaces resource links in note bodies', async () => {
 	assert.equal(result.body.match(new RegExp(newId, 'g'))?.length, 3);
 	assert.deepEqual(replaceResourceLinks('no links', oldId, newId), { body: 'no links', count: 0 });
 });
+
+test('plans a relink with line numbers and before/after snippets', async () => {
+	const { planRelink } = await import('../src/core/relink');
+	const oldId = 'a'.repeat(32);
+	const newId = 'b'.repeat(32);
+	const body = ['# Title', '', `line with :/${oldId} once`, `twice :/${oldId} and :/${oldId}`, '', `joplin link (joplin://${oldId})`].join('\n');
+
+	const plan = planRelink(body, oldId, newId);
+	assert.equal(plan.count, 4);
+	assert.deepEqual(plan.changes.map(change => change.line), [3, 4, 6]);
+	assert.match(plan.changes[0].before, /line with/);
+	assert.match(plan.changes[0].after, new RegExp(newId));
+	assert.equal(plan.changes[1].before.includes(oldId), true);
+	assert.equal(plan.changes[1].after.includes(oldId), false);
+	assert.equal(plan.body.includes(oldId), false);
+});
+
+test('planRelink returns no changes when there is no reference', async () => {
+	const { planRelink } = await import('../src/core/relink');
+	assert.deepEqual(planRelink('text', 'a'.repeat(32), 'b'.repeat(32)), { body: 'text', count: 0, changes: [] });
+});

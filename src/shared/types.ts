@@ -290,6 +290,28 @@ export interface DuplicateScan {
 	skipped: number;
 }
 
+export interface RelinkNoteChange {
+	noteId: string;
+	noteTitle: string;
+	count: number;
+	lines: number[];
+	before: string[];
+	after: string[];
+}
+
+export interface RelinkReport {
+	deleteId: string;
+	keepId: string;
+	deleteTitle: string;
+	keepTitle: string;
+	notes: RelinkNoteChange[];
+	totalLinks: number;
+	relinkedNotes: number;
+	deleted: boolean;
+	failedNotes: number;
+	at: number;
+}
+
 export interface ResourcesState {
 	items: ResourceItem[];
 	policy: { orphanTtlDays: number };
@@ -303,6 +325,7 @@ export interface ResourcesState {
 		duplicateWasted: number;
 	};
 	duplicates: DuplicateScan | null;
+	lastRelink: RelinkReport | null;
 	truncated: boolean;
 }
 
