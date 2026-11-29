@@ -101,6 +101,11 @@ export class NotebookTreeView implements View {
 		this.listEl.addEventListener('keydown', event => this.onKeyDown(event));
 	}
 
+	destroy(): void {
+		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+		this.saveTimer = null;
+	}
+
 	update(state: unknown, meta: ViewMeta): void {
 		this.state = (state as NotebookTreeState) ?? EMPTY_STATE;
 		this.meta = meta;

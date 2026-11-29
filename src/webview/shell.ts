@@ -1,7 +1,7 @@
 import { AppSettings, BacklinksState, BootPayload, FeatureDescriptor, IndexStatus } from '../shared/types';
 import { boot, onEvent, request, saveUiState } from './api';
 import { h } from './render';
-import { installPopoutBridge, openPopout } from './popout';
+import { getPopout, installPopoutBridge, openPopout } from './popout';
 import { View, ViewContext, ViewMeta, createView } from './views/registry';
 
 interface PendingEvent {
@@ -28,6 +28,8 @@ export class Shell {
 
 	private reportTimer: number | null = null;
 	private lastReportKey = '';
+	private unsubscribe: (() => void) | null = null;
+	private disposed = false;
 	private tabBar!: HTMLElement;
 	private content!: HTMLElement;
 	private noteTitleEl!: HTMLElement;
@@ -35,11 +37,17 @@ export class Shell {
 	constructor(private root: HTMLElement) {}
 
 	async start(): Promise<void> {
+		this.disposed = false;
 		this.renderSkeleton();
 		installPopoutBridge();
 
+		if (this.unsubscribe) {
+			this.unsubscribe();
+			this.unsubscribe = null;
+		}
+
 		// Subscribe before boot: events emitted while booting are buffered here.
-		onEvent((topic, payload) => {
+		this.unsubscribe = onEvent((topic, payload) => {
 			if (!this.bootData) {
 				this.pending.push({ topic, payload });
 				return;
@@ -115,6 +123,36 @@ export class Shell {
 				noteTitle: this.note.noteTitle,
 			}).catch(() => {});
 		}, 600);
+	}
+
+	private async restart(): Promise<void> {
+		if (this.disposed) return;
+		this.disposed = true;
+
+		this.unsubscribe?.();
+		this.unsubscribe = null;
+
+		if (this.reportTimer !== null) {
+			window.clearTimeout(this.reportTimer);
+			this.reportTimer = null;
+		}
+
+		const popup = getPopout();
+		if (popup) popup.close();
+
+		for (const view of this.views.values()) view.destroy?.();
+		this.views.clear();
+		this.panes.clear();
+		this.tabs.clear();
+
+		this.bootData = null;
+		this.states = {};
+		this.pending = [];
+		this.lastReportKey = '';
+		this.indexStatus = null;
+		this.note = { noteId: null, noteTitle: '' };
+
+		await this.start();
 	}
 
 	private renderSkeleton(): void {
@@ -272,6 +310,12 @@ export class Shell {
 				const data = payload as { featureId?: string };
 				if (data?.featureId) this.activate(data.featureId, false);
 				break;
+			}
+			case 'ui:reload': {
+				// Plugin reset: rebuild the shell in place (a page reload would lose the
+				// scripts Joplin injected into the webview).
+				void this.restart();
+				return;
 			}
 			default: {
 				for (const view of this.views.values()) view.onEvent?.(topic, payload);

@@ -12,7 +12,8 @@ import { FeatureRegistry } from './features/registry';
 import { diag, getDiagnosticsPath, initDiagnostics } from './diagnostics';
 import { createLogger } from './logger';
 import { PanelManager } from './panel/PanelManager';
-import { readAppSettings, readBacklinksSettings, readGraphSettings, readIndexSettings, readMentionsSettings, readTocSettings, readUiState, registerSettings } from './settings';
+import { readAppSettings, readBacklinksSettings, readGraphSettings, readIndexSettings, readMentionsSettings, readTocSettings, readUiState, registerSettings, resetPluginSettings, resetUiState } from './settings';
+import { IndexStore } from './persistence/IndexStore';
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
@@ -43,19 +44,52 @@ joplin.plugins.register({
 			broadcast: (topic, payload) => broadcast(topic, payload),
 		};
 
-		const registry = new FeatureRegistry(ctx);
-		registry.register(new TocFeature());
-		const backlinks = new BacklinksFeature(adapter, createLogger('backlinks'));
-		registry.register(backlinks);
-		registry.register(new GraphFeature(adapter, backlinks, createLogger('graph')));
-		registry.register(new TrashFeature(adapter, backlinks, createLogger('trash')));
-		registry.register(new ResourcesFeature(adapter, backlinks, createLogger('resources')));
-		registry.register(new NotebookTreeFeature(adapter, createLogger('tree')));
+		const createRegistry = (): FeatureRegistry => {
+			const next = new FeatureRegistry(ctx);
+			next.register(new TocFeature());
+			const backlinks = new BacklinksFeature(adapter, createLogger('backlinks'));
+			next.register(backlinks);
+			next.register(new GraphFeature(adapter, backlinks, createLogger('graph')));
+			next.register(new TrashFeature(adapter, backlinks, createLogger('trash')));
+			next.register(new ResourcesFeature(adapter, backlinks, createLogger('resources')));
+			next.register(new NotebookTreeFeature(adapter, createLogger('tree')));
+			return next;
+		};
+
+		let registry = createRegistry();
+
+		const resetPlugin = async (mode: 'caches' | 'all'): Promise<boolean> => {
+			const message = mode === 'all'
+				? '恢复 Notes Explorer 的默认设置，并清除缓存与界面状态？\n不会影响任何笔记。'
+				: '清除链接索引缓存并重建？\n设置与界面状态会保留，不需要重启 Joplin。';
+			const verified = await adapter.confirm(message, mode === 'all' ? '重置全部' : '重置缓存');
+			if (!verified) return false;
+
+			try {
+				registry.dispose();
+			} catch (error) {
+				logger.warn('registry dispose failed', error);
+			}
+
+			if (mode === 'all') {
+				await resetPluginSettings();
+				await resetUiState();
+			}
+			await new IndexStore(logger).clear();
+
+			registry = createRegistry();
+			await registry.start();
+
+			panel.reloadWebview();
+			logger.info(`plugin reset (${mode})`);
+			return true;
+		};
 
 		const panel = new PanelManager({
 			dispatch: (method, params) => registry.dispatch(method, params),
 			getSettings: readAppSettings,
 			onBoot: () => buildBootPayload(registry),
+			reset: mode => resetPlugin(mode),
 			saveUiState: async (key, value) => {
 				if (key === 'ui.activeFeature' && typeof value === 'string') {
 					await joplin.settings.setValue(key, value);
@@ -84,7 +118,8 @@ joplin.plugins.register({
 
 		await registerCommands(panel, registry);
 		await registerMenus(registry);
-		await registerWorkspaceHooks(adapter, registry, panel);
+		await registerResetCommands(resetPlugin);
+		await registerWorkspaceHooks(adapter, () => registry, panel);
 
 		logger.info(`Notes Explorer ready (v${PLUGIN_VERSION})`);
 		logger.info(`diagnostics file: ${getDiagnosticsPath() ?? '(disabled)'}`);
@@ -154,6 +189,9 @@ async function registerMenus(registry: FeatureRegistry): Promise<void> {
 		{ type: 'separator' },
 		{ commandName: 'explorer.revealCurrentNote' },
 		{ commandName: 'explorer.refreshTree' },
+		{ type: 'separator' },
+		{ commandName: 'explorer.resetCaches' },
+		{ commandName: 'explorer.resetAll' },
 	];
 
 	await joplin.views.menus.create('notesExplorerMenu', 'Notes Explorer', items, MenuItemLocation.Tools);
@@ -161,13 +199,33 @@ async function registerMenus(registry: FeatureRegistry): Promise<void> {
 	await joplin.views.toolbarButtons.create('notesExplorerToolbar', COMMAND_TOGGLE_PANEL, ToolbarButtonLocation.NoteToolbar);
 }
 
-async function registerWorkspaceHooks(adapter: JoplinAdapter, registry: FeatureRegistry, panel: PanelManager): Promise<void> {
+async function registerResetCommands(resetPlugin: (mode: 'caches' | 'all') => Promise<boolean>): Promise<void> {
+	await joplin.commands.register({
+		name: 'explorer.resetCaches',
+		label: 'Notes Explorer：重置缓存并重建（无需重启）',
+		iconName: 'fas fa-broom',
+		execute: async () => {
+			await resetPlugin('caches');
+		},
+	});
+
+	await joplin.commands.register({
+		name: 'explorer.resetAll',
+		label: 'Notes Explorer：恢复默认设置并重置（无需重启）',
+		iconName: 'fas fa-undo',
+		execute: async () => {
+			await resetPlugin('all');
+		},
+	});
+}
+
+async function registerWorkspaceHooks(adapter: JoplinAdapter, getRegistry: () => FeatureRegistry, panel: PanelManager): Promise<void> {
 	await joplin.workspace.onNoteSelectionChange(async () => {
 		try {
 			const note = await adapter.selectedNote();
 			logger.info('note selection changed', note?.id ?? null);
 			panel.broadcast('note:selected', { noteId: note?.id ?? null, noteTitle: note?.title ?? '' });
-			await registry.onNoteSelected(note?.id ?? null);
+			await getRegistry().onNoteSelected(note?.id ?? null);
 		} catch (error) {
 			logger.error('onNoteSelectionChange failed', error);
 		}
@@ -175,7 +233,7 @@ async function registerWorkspaceHooks(adapter: JoplinAdapter, registry: FeatureR
 
 	await joplin.workspace.onNoteChange(async event => {
 		try {
-			await registry.onNoteChanged(event.id);
+			await getRegistry().onNoteChanged(event.id);
 		} catch (error) {
 			logger.error('onNoteChange failed', error);
 		}
@@ -183,7 +241,7 @@ async function registerWorkspaceHooks(adapter: JoplinAdapter, registry: FeatureR
 
 	await joplin.workspace.onSyncComplete(async () => {
 		try {
-			await registry.onSyncComplete();
+			await getRegistry().onSyncComplete();
 		} catch (error) {
 			logger.error('onSyncComplete failed', error);
 		}
@@ -192,7 +250,7 @@ async function registerWorkspaceHooks(adapter: JoplinAdapter, registry: FeatureR
 	await joplin.settings.onChange(async event => {
 		try {
 			panel.broadcast('settings:changed', { settings: await readAppSettings() });
-			await registry.onSettingsChanged(event.keys);
+			await getRegistry().onSettingsChanged(event.keys);
 		} catch (error) {
 			logger.error('settings.onChange failed', error);
 		}

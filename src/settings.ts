@@ -277,3 +277,37 @@ export function clampLevel(value: unknown): number {
 	if (!Number.isFinite(parsed)) return 6;
 	return Math.min(6, Math.max(1, Math.round(parsed)));
 }
+
+const PLUGIN_DEFAULTS: Record<string, unknown> = {
+	'toc.maxLevel': 6,
+	'toc.hideEmpty': false,
+	'toc.fallbackScrollToText': true,
+	'backlinks.includeSelf': false,
+	'backlinks.contextLength': 160,
+	'mentions.enabled': true,
+	'mentions.minTitleLength': 2,
+	'mentions.aliases': '{}',
+	'graph.defaultDepth': 1,
+	'graph.maxNodes': 2000,
+	'graph.includeOrphans': true,
+	'graph.includeTags': true,
+	'graph.includeResources': true,
+	'tree.autoRevealOnOpen': true,
+	'index.persist': true,
+	'index.autoRebuildOnSync': true,
+};
+
+/** Restores every public plugin setting to its default (notes are untouched). */
+export async function resetPluginSettings(): Promise<void> {
+	for (const [key, value] of Object.entries(PLUGIN_DEFAULTS)) {
+		await joplin.settings.setValue(key, value);
+	}
+}
+
+/** Resets the small amount of UI state stored in settings. */
+export async function resetUiState(): Promise<void> {
+	await joplin.settings.setValue('ui.activeFeature', 'outline');
+	await joplin.settings.setValue('ui.toc.collapsed', {});
+	await joplin.settings.setValue('ui.tree.expanded', []);
+	await joplin.settings.setValue('ui.trash.collapsed', []);
+}
