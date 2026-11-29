@@ -637,3 +637,51 @@ body {
 .ne-popout .ne-tab-action {
 	display: none;
 }
+
+/* Duplicate groups */
+
+.ne-dup-section .ne-section-body {
+	padding: 0 0 6px;
+}
+
+.ne-dup-group {
+	border-top: 1px solid var(--ne-divider);
+	padding: 6px 8px;
+}
+
+.ne-dup-group:first-child {
+	border-top: 0;
+}
+
+.ne-dup-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 2px;
+}
+
+.ne-dup-size {
+	font-weight: 600;
+	font-size: 0.9em;
+}
+
+.ne-dup-copy {
+	padding: 4px 0 4px 10px;
+	border-left: 2px solid var(--ne-divider);
+	margin: 4px 0 4px 2px;
+}
+
+.ne-badge-keep {
+	color: var(--joplin-color-correct, #2e7d32);
+	border-color: var(--joplin-color-correct, #2e7d32);
+}
+
+.ne-ref-trash {
+	font-size: 0.82em;
+	color: var(--joplin-color-warn, #b26a00);
+}
+
+.ne-btn-small {
+	padding: 1px 6px;
+	font-size: 0.82em;
+}

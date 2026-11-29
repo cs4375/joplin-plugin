@@ -3,7 +3,7 @@ import { OutlineHeading, OutlineState } from '../shared/types';
 import { Feature, FeatureContext, RpcHandler } from './Feature';
 
 function emptyState(maxLevel: number): OutlineState {
-	return { noteId: null, noteTitle: '', headings: [], maxLevel, truncated: false, encrypted: false };
+	return { noteId: null, noteTitle: '', inTrash: false, headings: [], maxLevel, truncated: false, encrypted: false };
 }
 
 /**
@@ -115,6 +115,7 @@ export class TocFeature implements Feature {
 			this.state = {
 				noteId: note.id,
 				noteTitle: note.title,
+				inTrash: note.inTrash,
 				headings: outline.headings.filter(heading => heading.level <= settings.maxLevel),
 				maxLevel: settings.maxLevel,
 				truncated: outline.truncated,

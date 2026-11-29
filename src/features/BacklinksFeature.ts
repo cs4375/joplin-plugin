@@ -339,6 +339,7 @@ export class BacklinksFeature implements Feature {
 			return {
 				noteId: null,
 				noteTitle: '',
+				inTrash: false,
 				noteFolderPath: '',
 				backlinks: [],
 				backlinksTruncated: false,
@@ -369,6 +370,7 @@ export class BacklinksFeature implements Feature {
 		return {
 			noteId: note.id,
 			noteTitle: note.title,
+			inTrash: note.inTrash,
 			noteFolderPath: folderPath,
 			backlinks: refs.slice(0, MAX_BACKLINKS),
 			backlinksTruncated: refs.length > MAX_BACKLINKS,
