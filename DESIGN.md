@@ -835,14 +835,18 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
       可能与 Joplin 的 `note_resources` 有短暂偏差，所以删除前有确认框与提示。
     - **超期的回收站条目通常在 Joplin 启动时就被删除**，因此「已过期」状态很少能被看到；
       这是 Joplin 的行为，UI 已明确说明。
-17. **附件引用的三级分类**必须在删除前计算：正常引用、仅回收站引用、未引用。
+17. **插件子菜单不能包含 separator**：Joplin 3.7 的 `createPluginMenuTree` 对非 submenu 项
+    一律调用 `commandToMenuItem(commandName)`，separator 的 `commandName` 为 undefined 会抛
+    `Command not found: undefined`，导致整个子菜单不显示。因此菜单保持平铺（无分隔线），
+    并且必须**先注册所有命令，再创建菜单**。
+18. **附件引用的三级分类**必须在删除前计算：正常引用、仅回收站引用、未引用。
     回收站笔记不进入全局索引，因此扫描 `include_deleted=1` 的正文单独维护引用集合；
     否则「仅被回收站引用」的附件会被误判为未引用并删除，恢复笔记后断链。
 18. **合并引用并删除**采用两阶段提交：先读取所有引用笔记并检查锁定/加密，
     全部可改才写正文（`PUT /notes/:id { body }`），最后删除资源；任一步失败都保留文件。
-19. **独立窗口**没有官方 API 支持：`views.dialogs` 是应用内模态层（且不支持 RPC），因此改用
+20. **独立窗口**没有官方 API 支持：`views.dialogs` 是应用内模态层（且不支持 RPC），因此改用
     `window.open` + 同源 `postMessage` 桥接面板的 `webviewApi`。实现要点见 §5.10。
-20. 已实现文件：`src/index.ts`、`src/adapter/`、
+21. 已实现文件：`src/index.ts`、`src/adapter/`、
    `src/core/{slug,OutlineBuilder,markdownScan,LinkParser,LinkIndex,LinkIndexer,NotebookTree,MentionMatcher,MentionScanner,GraphBuilder,snippet,retention,resourceSummary}.ts`、
    `src/features/{Feature,registry,TocFeature,BacklinksFeature,NotebookTreeFeature,GraphFeature,TrashFeature,ResourcesFeature}.ts`、
    `src/persistence/IndexStore.ts`、`src/panel/{PanelManager,protocol}.ts`、

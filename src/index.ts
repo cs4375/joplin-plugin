@@ -17,7 +17,7 @@ import { IndexStore } from './persistence/IndexStore';
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.3';
+const PLUGIN_VERSION = '0.7.4';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
@@ -116,9 +116,11 @@ joplin.plugins.register({
 
 		await registry.start();
 
+		// All commands must exist before the menu is built, otherwise Joplin throws
+		// "Command not found" while rendering the menu and the whole submenu disappears.
 		await registerCommands(panel, registry);
-		await registerMenus(registry);
 		await registerResetCommands(resetPlugin);
+		await registerMenus(registry);
 		await registerWorkspaceHooks(adapter, () => registry, panel);
 
 		logger.info(`Notes Explorer ready (v${PLUGIN_VERSION})`);
@@ -182,19 +184,32 @@ async function registerCommands(panel: PanelManager, registry: FeatureRegistry):
 }
 
 async function registerMenus(registry: FeatureRegistry): Promise<void> {
+	// Note: Joplin 3.7 crashes while rendering plugin submenus that contain
+	// `type: 'separator'` items (it tries to look up a command named `undefined`).
+	// Keep the submenu flat until that is fixed upstream.
 	const items: MenuItem[] = [
 		{ commandName: COMMAND_TOGGLE_PANEL },
-		{ type: 'separator' },
 		...registry.descriptors().map(feature => ({ commandName: `explorer.show.${feature.id}` })),
-		{ type: 'separator' },
 		{ commandName: 'explorer.revealCurrentNote' },
 		{ commandName: 'explorer.refreshTree' },
-		{ type: 'separator' },
 		{ commandName: 'explorer.resetCaches' },
 		{ commandName: 'explorer.resetAll' },
 	];
 
-	await joplin.views.menus.create('notesExplorerMenu', 'Notes Explorer', items, MenuItemLocation.Tools);
+	try {
+		await joplin.views.menus.create('notesExplorerMenu', 'Notes Explorer', items, MenuItemLocation.Tools);
+	} catch (error) {
+		logger.error('could not create the Tools submenu, falling back to flat menu items', error);
+		for (const item of items) {
+			if (!item.commandName) continue;
+			try {
+				await joplin.views.menuItems.create(`notesExplorerMenuItem-${item.commandName}`, item.commandName, MenuItemLocation.Tools);
+			} catch (fallbackError) {
+				logger.error(`could not create menu item ${item.commandName}`, fallbackError);
+			}
+		}
+	}
+
 	await joplin.views.menuItems.create('notesExplorerViewMenu', COMMAND_TOGGLE_PANEL, MenuItemLocation.View);
 	await joplin.views.toolbarButtons.create('notesExplorerToolbar', COMMAND_TOGGLE_PANEL, ToolbarButtonLocation.NoteToolbar);
 }

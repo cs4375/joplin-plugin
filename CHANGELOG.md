@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.4] - 2026-11-29
+
+### Fixed
+
+- Tools 菜单里的 Notes Explorer 子菜单不显示，原因是两个叠加问题：
+  1. 菜单项引用了尚未注册的 `explorer.resetCaches` / `explorer.resetAll`；
+  2. **Joplin 3.7 渲染插件子菜单时不支持 `separator`**：会把没有 `commandName` 的项
+     当作 `undefined` 命令查询，抛 `Command not found: undefined`，整段子菜单渲染失败。
+  修复：先注册全部命令再创建菜单、移除子菜单中的分隔线、菜单创建失败时回退为平铺菜单项。
+
 ## [0.7.3] - 2026-11-29
 
 ### Added
