@@ -143,6 +143,10 @@ export class ResourcesView implements View {
 
 		try {
 			const scan = await this.ctx.request<DuplicateScan>('resources.scanDuplicates');
+			if (scan.cancelled) {
+				this.footerEl.textContent = '扫描已取消';
+				return;
+			}
 			this.footerEl.textContent = scan.groupCount > 0
 				? `找到 ${scan.groupCount} 组重复（${scan.itemCount} 个文件，可释放 ${formatBytes(scan.wasted)}；其中可安全删除 ${scan.groups.reduce((sum, group) => sum + group.safeDeleteCount, 0)} 个、${formatBytes(scan.groups.reduce((sum, group) => sum + group.wastedSafe, 0))}${scan.skipped ? `；${scan.skipped} 个文件无法校验` : ''}）`
 				: `没有发现重复附件${scan.skipped ? `（${scan.skipped} 个文件无法校验）` : ''}`;
