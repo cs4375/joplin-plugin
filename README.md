@@ -1,7 +1,7 @@
 # Notes Explorer（Joplin 插件）
 
 一个可扩展的「笔记导航 / 关系浏览 / 数据治理」侧边面板：**大纲 · 反链 · 目录树 · 图谱 · 回收站 · 附件**（对标 Obsidian）。
-设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.7.6**。
+设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.7.7**。
 > 仓库中的插件 id 使用占位符 `io.github.cs4375.notes-explorer`；
 > 发布前运行 `node scripts/set-identity.mjs --user <your-github-user>` 替换（见 [docs/PUBLISHING.md](./docs/PUBLISHING.md)）。
 
