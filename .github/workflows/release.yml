@@ -21,6 +21,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,17 +36,24 @@ jobs:
       - run: npm ci
 
       - name: Verify version matches tag
-        run: node scripts/check-version.mjs "${{ inputs.tag || github.ref_name }}"
+        run: node scripts/check-version.mjs "$RELEASE_TAG"
 
       - run: npm run typecheck
       - run: npm test
       - run: npm run dist
 
+      - name: Prepare short-named release assets
+        run: |
+          mkdir -p release-assets
+          cp publish/*.jpl release-assets/notes-explorer.jpl
+          cp publish/*.json release-assets/notes-explorer.json
+          ls -l release-assets
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           files: |
-            publish/*.jpl
-            publish/*.json
+            release-assets/*.jpl
+            release-assets/*.json

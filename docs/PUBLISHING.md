@@ -103,7 +103,8 @@ git push origin v0.6.0
 1. 校验 `tag` / `src/manifest.json` / `package.json` / `src/index.ts` 版本一致；
 2. 运行 typecheck 与单测；
 3. 构建 `publish/`；
-4. 创建 GitHub Release，上传 `<pluginId>.jpl` 与 `<pluginId>.json`（**不发布到 npm**）。
+4. 创建 GitHub Release，上传短文件名 `notes-explorer.jpl` 与 `notes-explorer.json`
+   （内部 manifest 的插件 id 仍是 `io.github.cs4375.notes-explorer`，文件名不影响安装/升级；**不发布到 npm**）。
 
 也可以手动重跑：**Actions → Release → Run workflow**，输入已有 tag（如 `v0.6.0`），
 会更新对应 Release 的附件。
