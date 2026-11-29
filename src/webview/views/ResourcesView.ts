@@ -380,7 +380,10 @@ export class ResourcesView implements View {
 			}));
 		}
 		for (const note of item.trashUsedBy.slice(0, 5)) {
-			refs.push(h('span', { class: 'ne-ref-trash', text: `${note.title}（回收站）` }));
+			refs.push(h('span', {
+				class: 'ne-ref-trash',
+				text: `${note.title}（回收站${note.purgeAt ? ` · ${formatDateTime(note.purgeAt)} 删除` : ''}）`,
+			}));
 		}
 
 		return h('div', { class: 'ne-dup-copy' },
@@ -391,7 +394,9 @@ export class ResourcesView implements View {
 			h('div', { class: 'ne-row-meta-row' },
 				h('span', {
 					class: `ne-row-meta${item.safeToDelete ? '' : ' ne-cleanup-warn'}`,
-					text: item.reason,
+					text: item.earliestTrashPurgeAt
+						? `${item.reason.replace('（最早随笔记于该时间删除）', '')}（关联笔记 ${formatDateTime(item.earliestTrashPurgeAt)} 删除）`
+						: item.reason,
 				}),
 			),
 			refs.length > 0 ? h('div', { class: 'ne-row-meta-row ne-wrap' }, ...refs) : null,
@@ -426,7 +431,10 @@ export class ResourcesView implements View {
 				text: ref.title,
 				onClick: () => { void this.openNote(ref.id); },
 			})),
-			...item.trashUsedBy.slice(0, 3).map(note => h('span', { class: 'ne-ref-trash', text: `${note.title}（回收站）` })),
+			...item.trashUsedBy.slice(0, 3).map(note => h('span', {
+				class: 'ne-ref-trash',
+				text: `${note.title}（回收站${note.purgeAt ? ` · ${formatDateTime(note.purgeAt)} 删除` : ''}）`,
+			})),
 		];
 
 		return h('div', { class: 'ne-row ne-row-block' },
@@ -458,7 +466,10 @@ export class ResourcesView implements View {
 
 	private cleanupText(item: ResourceItem): string {
 		if (item.risk === 'used') return '自动清理：不会（仍被引用）';
-		if (item.risk === 'trash') return '自动清理：不会（仍被回收站笔记引用）';
+		if (item.risk === 'trash') {
+			if (!item.earliestCleanupAt) return '自动清理：不会（回收站笔记不会自动删除）';
+			return `自动清理：关联笔记约 ${formatDateTime(item.earliestCleanupAt)} 被永久删除，之后附件在下次资源清理时删除（最早同日）`;
+		}
 
 		const ttl = this.state.policy.orphanTtlDays;
 		if (!item.earliestCleanupAt) return `自动清理：未引用超过 ${ttl} 天后`;
@@ -487,7 +498,8 @@ export class ResourcesView implements View {
 		const lines = [
 			'引用分级：已引用 / 仅被回收站引用 / 未引用（仅“未引用”可安全删除）。',
 			`未引用附件由 Joplin 在启动时 + 每 4 小时检查，超过 ${ttl} 天未引用会被自动清理（计时从最后一次被引用开始，API 不暴露该时间）。`,
-			'「查找重复」读取并哈希本地文件（只读）；「合并引用并删除」会先改写笔记正文再删除附件（Joplin 历史记录可找回旧版本）。',
+			'回收站附件：回收站笔记到期被永久删除后，附件才会进入未引用状态，并在后续资源清理中删除。',
+			'「查找重复」读取并哈希本地文件（只读）；「仅合并引用」只改正文，「合并引用并删除」会改正文并删除旧附件（历史记录可找回旧版本）。',
 		];
 		if (scan) {
 			lines.push(`上次扫描：${formatDateTime(scan.scannedAt)} · ${scan.groupCount} 组 · 可安全释放 ${formatBytes(scan.groups.reduce((sum, group) => sum + group.wastedSafe, 0))}`);

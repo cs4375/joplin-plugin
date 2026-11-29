@@ -427,8 +427,8 @@ export class JoplinAdapter {
 	}
 
 	/** Notes currently in the trash, with bodies (used to protect attachments from wrong cleanup). */
-	async trashNotesWithBodies(): Promise<{ id: string; title: string; body: string }[]> {
-		const output: { id: string; title: string; body: string }[] = [];
+	async trashNotesWithBodies(): Promise<{ id: string; title: string; body: string; deletedTime: number }[]> {
+		const output: { id: string; title: string; body: string; deletedTime: number }[] = [];
 
 		for (let page = 1; page <= 100; page++) {
 			const result = await joplin.data.get(['notes'], {
@@ -445,6 +445,7 @@ export class JoplinAdapter {
 					id: item.id,
 					title: typeof item.title === 'string' ? item.title : '',
 					body: typeof item.body === 'string' ? item.body : '',
+					deletedTime: item.deleted_time,
 				});
 			}
 			const hasMore = typeof result?.has_more === 'boolean' ? result.has_more : items.length >= 100;

@@ -248,7 +248,7 @@ export interface ResourceItem {
 	unused: boolean;
 	usedBy: ResourceRef[];
 	/** Notes currently in the trash that still reference this resource. */
-	trashUsedBy: { id: string; title: string }[];
+	trashUsedBy: { id: string; title: string; purgeAt: number | null }[];
 	risk: ResourceRisk;
 	/** Safe to delete without breaking any note (active or in trash). */
 	cleanupSafe: boolean;
@@ -265,7 +265,9 @@ export interface DuplicateItem {
 	unused: boolean;
 	updatedTime: number;
 	usedBy: ResourceRef[];
-	trashUsedBy: { id: string; title: string }[];
+	trashUsedBy: { id: string; title: string; purgeAt: number | null }[];
+	/** Earliest time a referencing trash note will be permanently deleted (null = never). */
+	earliestTrashPurgeAt: number | null;
 	safeToDelete: boolean;
 	reason: string;
 }

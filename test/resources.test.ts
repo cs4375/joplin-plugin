@@ -46,7 +46,7 @@ test('places used copies first when sorting a group', () => {
 test('marks safe-to-delete copies and keeps a referenced copy', () => {
 	const scan = groupDuplicates([
 		candidate('used', 10, 'h', 1, 1),
-		{ ...candidate('trash', 10, 'h', 0, 2), trashUsedBy: [{ id: 't1', title: 'trashed note' }] },
+		{ ...candidate('trash', 10, 'h', 0, 2), trashUsedBy: [{ id: 't1', title: 'trashed note', purgeAt: null }] },
 		candidate('unused', 10, 'h', 0, 3),
 	]);
 
@@ -62,7 +62,7 @@ test('marks safe-to-delete copies and keeps a referenced copy', () => {
 
 test('keeps trash-only copies when nothing is actively referenced', () => {
 	const scan = groupDuplicates([
-		{ ...candidate('trash', 10, 'h', 0, 1), trashUsedBy: [{ id: 't1', title: 'trashed note' }] },
+		{ ...candidate('trash', 10, 'h', 0, 1), trashUsedBy: [{ id: 't1', title: 'trashed note', purgeAt: null }] },
 		candidate('unused', 10, 'h', 0, 2),
 	]);
 	const group = scan.groups[0];
