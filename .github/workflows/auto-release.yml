@@ -1,0 +1,81 @@
+name: Auto Release
+
+# Merging to main releases the version from src/manifest.json automatically.
+# No manual tag is needed: the tag (v<version>) is created by the release step.
+# If the tag already exists, the workflow skips everything (idempotent).
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        run: |
+          version="$(node -p "require('./src/manifest.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null 2>&1; then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+            echo "v$version already has a tag - skipping release."
+          else
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is new - preparing a release."
+          fi
+
+      - if: steps.version.outputs.release_exists == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - if: steps.version.outputs.release_exists == 'false'
+        run: npm ci
+
+      - if: steps.version.outputs.release_exists == 'false'
+        run: node scripts/check-version.mjs "v${{ steps.version.outputs.version }}"
+
+      - if: steps.version.outputs.release_exists == 'false'
+        run: npm run typecheck
+
+      - if: steps.version.outputs.release_exists == 'false'
+        run: npm test
+
+      - if: steps.version.outputs.release_exists == 'false'
+        run: npm run dist
+
+      - if: steps.version.outputs.release_exists == 'false'
+        name: Prepare short-named release assets
+        run: |
+          mkdir -p release-assets
+          cp publish/*.jpl release-assets/notes-explorer.jpl
+          cp publish/*.json release-assets/notes-explorer.json
+          ls -l release-assets
+
+      - if: steps.version.outputs.release_exists == 'false'
+        name: Create GitHub Release (also creates the v* tag)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.jpl
+            release-assets/*.json
+
+      - if: steps.version.outputs.release_exists == 'true'
+        run: echo "Nothing to release for v${{ steps.version.outputs.version }}."

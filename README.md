@@ -365,10 +365,14 @@ rm -rf /tmp/ne-test
 - 设置插件身份：`node scripts/set-identity.mjs --user <your-github-user>`
 - 完整步骤与检查清单：[docs/PUBLISHING.md](./docs/PUBLISHING.md)
 - CI：`.github/workflows/ci.yml`（版本一致性 + 类型检查 + 单测 + 构建 + 数据安全不变量检查）
-- 自动 Release：推送 `v*` 标签触发 `.github/workflows/release.yml`
-  （版本校验 → 测试 → 构建 → 创建 GitHub Release，上传 `notes-explorer.jpl` / `.json`；**不发布到 npm**）
+- 自动 Release（**合并到 main 即发布，无需手动打 tag**）：
+  - `.github/workflows/auto-release.yml` 在 push 到 `main` 时运行
+  - 读取 `src/manifest.json` 的版本：`v<version>` 不存在 → 测试/构建/创建 Release 并**自动打 tag**
+  - 该 tag 已存在 → 直接跳过（幂等；想发新版只需在 PR 里改版本号）
+  - 仍保留手动入口：推 `v*` tag 触发 `.github/workflows/release.yml`，或 Actions → Release → Run workflow
+  - 附件为 `notes-explorer.jpl` / `notes-explorer.json`；**不发布到 npm**
   ```bash
-  git tag v0.6.0 && git push origin v0.6.0
+  # 发布新版：改版本号 → 合并 PR（自动发布），无需手动 tag
   ```
 - 主分支保护（必须 PR）：见 [docs/BRANCH_PROTECTION.md](./docs/BRANCH_PROTECTION.md)
 
