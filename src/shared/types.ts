@@ -291,6 +291,17 @@ export interface DuplicateScan {
 	itemCount: number;
 	wasted: number;
 	skipped: number;
+	cancelled?: boolean;
+}
+
+export interface TaskProgress {
+	taskId: string;
+	label: string;
+	current: number;
+	total: number | null;
+	done: boolean;
+	error?: string;
+	cancelMethod?: string;
 }
 
 export interface RelinkNoteChange {

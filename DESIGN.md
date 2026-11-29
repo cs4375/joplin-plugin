@@ -534,7 +534,17 @@ type TreeNode =
 - 注意：不能用 `window.location.reload()`：Joplin 动态注入的脚本不会重新注入，面板会变空白；
   必须在同一 JS 上下文里重建 Shell（`onEvent` 返回取消订阅函数，重启前解绑）
 
-### 5.12 后续可扩展功能（不在上述里程碑范围）
+### 5.12 进度与取消（v0.7.3）
+
+- 后端通过 `task:progress` 事件广播：
+  `{ taskId, label, current, total, done, error?, cancelMethod? }`
+- 覆盖：索引构建（复用 `index:status`）、重复扫描（两阶段：读大小 / 算哈希）、改链、清理
+- 前端 Shell 底部统一状态条：百分比进度、错误态、2 秒后自动隐藏；
+  带 `cancelMethod` 的任务显示「取消」按钮
+- 重复扫描支持取消（`resources.cancelScan`），循环内定期检查标志；取消保留旧结果
+- 广播节流：每 150ms 或每 N 项一次，避免事件风暴
+
+### 5.13 后续可扩展功能（不在上述里程碑范围）
 
 - 标签浏览器与标签反链（复用 `TreeList`）
 - 孤立笔记 / 断链报告

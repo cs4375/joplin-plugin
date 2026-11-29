@@ -779,3 +779,63 @@ body {
 	outline: 2px solid var(--ne-accent);
 	outline-offset: -2px;
 }
+
+/* Status bar / task progress */
+
+.ne-statusbar {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 8px;
+	border-top: 1px solid var(--ne-divider);
+	color: var(--ne-faded);
+	font-size: 0.82em;
+}
+
+.ne-status-text {
+	flex: 0 0 auto;
+	max-width: 55%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ne-progress {
+	flex: 1 1 auto;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--ne-hover);
+	overflow: hidden;
+}
+
+.ne-progress-bar {
+	height: 100%;
+	background: var(--ne-accent);
+	transition: width 0.15s ease-out;
+}
+
+.ne-progress-indeterminate {
+	animation: ne-progress-slide 1.1s ease-in-out infinite;
+}
+
+.ne-progress-error {
+	background: var(--ne-error);
+}
+
+.ne-status-cancel {
+	appearance: none;
+	flex: 0 0 auto;
+	border: 1px solid var(--ne-divider);
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	border-radius: 3px;
+	padding: 1px 6px;
+	cursor: pointer;
+}
+
+@keyframes ne-progress-slide {
+	0% { transform: translateX(-60%); }
+	100% { transform: translateX(220%); }
+}

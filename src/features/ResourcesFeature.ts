@@ -41,6 +41,8 @@ export class ResourcesFeature implements Feature {
 	private trashUsage: Map<string, { id: string; title: string; purgeAt: number | null }[]> | null = null;
 	private trashUsageAt = 0;
 	private lastRelink: RelinkReport | null = null;
+	private scanRunning = false;
+	private scanCancelled = false;
 
 	constructor(
 		private adapter: JoplinAdapter,
@@ -50,6 +52,11 @@ export class ResourcesFeature implements Feature {
 
 	readonly rpc: Record<string, RpcHandler> = {
 		'resources.get': async (params, ctx) => this.buildState(ctx, params.force === true),
+
+		'resources.cancelScan': async () => {
+			this.scanCancelled = true;
+			return { cancelRequested: true };
+		},
 
 		'resources.scanDuplicates': async (_params, ctx) => {
 			const scan = await this.scanDuplicates(ctx);
@@ -83,14 +90,18 @@ export class ResourcesFeature implements Feature {
 			if (!ok) return { deleted: 0 };
 
 			let deleted = 0;
-			for (const item of toDelete) {
+			this.emitTask(ctx, 'cleanup', '删除重复副本', 0, toDelete.length, false);
+			for (let index = 0; index < toDelete.length; index++) {
+				const item = toDelete[index];
 				try {
 					await ctx.adapter.deleteResource(item.id);
 					deleted++;
 				} catch (error) {
 					this.logger.warn(`could not delete duplicate resource ${item.id}`, error);
 				}
+				this.emitTask(ctx, 'cleanup', '删除重复副本', index + 1, toDelete.length, false);
 			}
+			this.emitTask(ctx, 'cleanup', '删除重复副本', toDelete.length, toDelete.length, true);
 
 			this.invalidateAfterMutation();
 			this.backlinks.scheduleRebuild(ctx);
@@ -243,23 +254,69 @@ export class ResourcesFeature implements Feature {
 		return usage;
 	}
 
+	private emitTask(
+		ctx: FeatureContext,
+		taskId: string,
+		label: string,
+		current: number,
+		total: number | null,
+		done = false,
+		error?: string,
+		cancelMethod?: string,
+	): void {
+		ctx.broadcast('task:progress', { taskId, label, current, total, done, error, cancelMethod });
+	}
+
 	private async scanDuplicates(ctx: FeatureContext): Promise<DuplicateScan> {
+		if (this.scanRunning) throw new Error('已有扫描在进行中');
+		this.scanRunning = true;
+		this.scanCancelled = false;
+
+		const emit = (current: number, total: number | null, label: string): void => {
+			this.emitTask(ctx, 'duplicate-scan', label, current, total, false, undefined, 'resources.cancelScan');
+		};
+
+		try {
+			return await this.runDuplicateScan(ctx, emit);
+		} finally {
+			this.scanRunning = false;
+		}
+	}
+
+	private async runDuplicateScan(
+		ctx: FeatureContext,
+		emit: (current: number, total: number | null, label: string) => void,
+	): Promise<DuplicateScan> {
 		const state = await this.buildState(ctx, true);
 		const trashUsage = await this.ensureTrashUsage(ctx);
 
 		// Pre-filter on the *actual file size on disk* (not the DB size, which can be stale).
 		const entries: { item: ResourceItem; filePath: string; size: number }[] = [];
 		let unavailable = 0;
+		let lastEmit = 0;
 
-		for (const item of state.items) {
+		emit(0, state.items.length, '读取附件大小');
+		for (let index = 0; index < state.items.length; index++) {
+			const item = state.items[index];
 			const filePath = await this.adapter.resourcePath(item.id);
 			const size = filePath ? await fileSize(filePath) : null;
 			if (!filePath || !size) {
 				unavailable++;
-				continue;
+			} else {
+				this.actualSizes.set(item.id, size);
+				entries.push({ item, filePath, size });
 			}
-			this.actualSizes.set(item.id, size);
-			entries.push({ item, filePath, size });
+
+			const now = Date.now();
+			if (now - lastEmit > 150 || index === state.items.length - 1) {
+				lastEmit = now;
+				emit(index + 1, state.items.length, '读取附件大小');
+			}
+		}
+
+		if (this.scanCancelled) {
+			this.emitTask(ctx, 'duplicate-scan', '扫描重复附件', 0, null, true, '已取消');
+			return { groups: [], scannedAt: Date.now(), groupCount: 0, itemCount: 0, wasted: 0, skipped: unavailable, cancelled: true };
 		}
 
 		const bySize = new Map<number, typeof entries>();
@@ -269,11 +326,14 @@ export class ResourcesFeature implements Feature {
 			else bySize.set(entry.size, [entry]);
 		}
 
+		const buckets = Array.from(bySize.values()).filter(bucket => bucket.length > 1);
+		const totalToHash = buckets.reduce((sum, bucket) => sum + bucket.length, 0);
 		const candidates = [];
+		let hashed = 0;
+		lastEmit = 0;
 
-		for (const bucket of bySize.values()) {
-			if (bucket.length < 2) continue;
-
+		emit(0, totalToHash, '计算内容哈希');
+		for (const bucket of buckets) {
 			for (const entry of bucket) {
 				const { item, filePath, size } = entry;
 				const cacheKey = `${item.id}:${size}:${item.updatedTime}`;
@@ -294,11 +354,24 @@ export class ResourcesFeature implements Feature {
 					usedBy: item.usedBy,
 					trashUsedBy: trashUsage.get(item.id) ?? [],
 				});
+
+				hashed++;
+				const now = Date.now();
+				if (now - lastEmit > 150 || hashed === totalToHash) {
+					lastEmit = now;
+					emit(hashed, totalToHash, '计算内容哈希');
+				}
+
+				if (this.scanCancelled) {
+					this.emitTask(ctx, 'duplicate-scan', '扫描重复附件', hashed, totalToHash, true, '已取消');
+					return { groups: [], scannedAt: Date.now(), groupCount: 0, itemCount: 0, wasted: 0, skipped: unavailable, cancelled: true };
+				}
 			}
 		}
 
 		const scan = groupDuplicates(candidates);
 		this.duplicates = { ...scan, skipped: scan.skipped + unavailable };
+		this.emitTask(ctx, 'duplicate-scan', '扫描重复附件', scan.itemCount, scan.itemCount, true);
 		this.logger.info(`duplicate scan: ${this.duplicates.groupCount} groups, ${this.duplicates.wasted} bytes wasted, ${this.duplicates.skipped} skipped`);
 		return this.duplicates;
 	}
@@ -356,8 +429,11 @@ export class ResourcesFeature implements Feature {
 	): Promise<{ report: RelinkReport; failed: number }> {
 		const notes: RelinkNoteChange[] = [];
 		let failed = 0;
+		const total = prepared.plans.length;
 
-		for (const entry of prepared.plans) {
+		this.emitTask(ctx, 'relink', '改写引用', 0, total, false);
+		for (let index = 0; index < total; index++) {
+			const entry = prepared.plans[index];
 			try {
 				await ctx.adapter.updateNoteBody(entry.noteId, entry.plan.body);
 				notes.push({
@@ -372,7 +448,10 @@ export class ResourcesFeature implements Feature {
 				failed++;
 				this.logger.warn(`could not relink note ${entry.noteId}`, error);
 			}
+
+			this.emitTask(ctx, 'relink', '改写引用', index + 1, total, false);
 		}
+		this.emitTask(ctx, 'relink', '改写引用', total, total, true, failed > 0 ? `${failed} 篇失败` : undefined);
 
 		let deleted = false;
 		if (deleteOld && failed === 0 && notes.length > 0) {

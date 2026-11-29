@@ -33,6 +33,12 @@ export class Shell {
 	private tabBar!: HTMLElement;
 	private content!: HTMLElement;
 	private noteTitleEl!: HTMLElement;
+	private statusBar!: HTMLElement;
+	private statusText!: HTMLElement;
+	private progressBar!: HTMLElement;
+	private cancelButton!: HTMLButtonElement;
+	private activeTask: import('../shared/types').TaskProgress | null = null;
+	private taskClearTimer: number | null = null;
 
 	constructor(private root: HTMLElement) {}
 
@@ -136,6 +142,11 @@ export class Shell {
 			window.clearTimeout(this.reportTimer);
 			this.reportTimer = null;
 		}
+		if (this.taskClearTimer !== null) {
+			window.clearTimeout(this.taskClearTimer);
+			this.taskClearTimer = null;
+		}
+		this.activeTask = null;
 
 		const popup = getPopout();
 		if (popup) popup.close();
@@ -163,11 +174,26 @@ export class Shell {
 		this.noteTitleEl = h('div', { class: 'ne-note-title ne-hidden' });
 		this.content = h('div', { class: 'ne-content' });
 
+		this.statusText = h('span', { class: 'ne-status-text' });
+		this.progressBar = h('div', { class: 'ne-progress-bar' });
+		this.cancelButton = h('button', {
+			class: 'ne-status-cancel ne-hidden',
+			type: 'button',
+			text: '取消',
+			onClick: () => { void this.cancelActiveTask(); },
+		}) as HTMLButtonElement;
+		this.statusBar = h('div', { class: 'ne-statusbar ne-hidden' },
+			this.statusText,
+			h('div', { class: 'ne-progress' }, this.progressBar),
+			this.cancelButton,
+		);
+
 		this.root.append(
 			h('div', { class: 'ne-shell' },
 				this.tabBar,
 				this.noteTitleEl,
 				this.content,
+				this.statusBar,
 			),
 		);
 	}
@@ -289,6 +315,26 @@ export class Shell {
 			case 'index:status': {
 				this.indexStatus = payload as IndexStatus;
 				this.updateAllViews();
+				this.renderStatus();
+				break;
+			}
+			case 'task:progress': {
+				const task = payload as import('../shared/types').TaskProgress | null;
+				if (!task || typeof task.taskId !== 'string') break;
+				this.activeTask = task;
+				if (this.taskClearTimer !== null) {
+					window.clearTimeout(this.taskClearTimer);
+					this.taskClearTimer = null;
+				}
+				if (task.done) {
+					// Keep the final state (success/error) visible briefly.
+					this.taskClearTimer = window.setTimeout(() => {
+						this.taskClearTimer = null;
+						this.activeTask = null;
+						this.renderStatus();
+					}, 2000);
+				}
+				this.renderStatus();
 				break;
 			}
 			case 'note:selected': {
@@ -337,6 +383,58 @@ export class Shell {
 		for (const [id, view] of this.views) {
 			view.update(this.states[id], this.metaFor(id));
 		}
+	}
+
+	private async cancelActiveTask(): Promise<void> {
+		const method = this.activeTask?.cancelMethod;
+		if (!method) return;
+		this.cancelButton.disabled = true;
+		try {
+			await request(method);
+		} catch (error) {
+			console.warn('[NotesExplorer] could not cancel task', error);
+		}
+	}
+
+	private renderStatus(): void {
+		const task = this.activeTask;
+		const indexing = this.indexStatus?.state === 'indexing' ? this.indexStatus : null;
+
+		if (!task && !indexing) {
+			this.statusBar.classList.add('ne-hidden');
+			return;
+		}
+
+		this.statusBar.classList.remove('ne-hidden');
+
+		if (task) {
+			const total = typeof task.total === 'number' && task.total > 0 ? task.total : null;
+			const percent = total ? Math.min(100, Math.round((task.current / total) * 100)) : 0;
+			this.progressBar.classList.toggle('ne-progress-indeterminate', !total);
+			this.progressBar.style.width = total ? `${percent}%` : '35%';
+
+			if (task.done) {
+				this.statusText.textContent = task.error ? `${task.label}失败：${task.error}` : `${task.label}完成`;
+				this.progressBar.style.width = task.error ? '100%' : '100%';
+				this.progressBar.classList.toggle('ne-progress-error', !!task.error);
+			} else {
+				this.statusText.textContent = total
+					? `${task.label} ${task.current}/${total}（${percent}%）`
+					: `${task.label}… ${task.current}`;
+				this.progressBar.classList.remove('ne-progress-error');
+			}
+
+			const cancelable = !task.done && !!task.cancelMethod;
+			this.cancelButton.classList.toggle('ne-hidden', !cancelable);
+			this.cancelButton.disabled = false;
+			return;
+		}
+
+		this.cancelButton.classList.add('ne-hidden');
+		this.progressBar.classList.add('ne-progress-indeterminate');
+		this.progressBar.classList.remove('ne-progress-error');
+		this.progressBar.style.width = '35%';
+		this.statusText.textContent = `正在建立链接索引… 已处理 ${indexing?.indexed ?? 0} 篇`;
 	}
 
 	private updateNoteTitle(): void {
