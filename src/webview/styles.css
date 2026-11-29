@@ -612,3 +612,16 @@ body {
 .ne-policy {
 	white-space: pre-line;
 }
+
+.ne-badge-warn {
+	color: var(--joplin-color-warn, #b26a00);
+	border-color: var(--joplin-color-warn, #b26a00);
+}
+
+.ne-cleanup-warn {
+	color: var(--joplin-color-warn, #b26a00);
+}
+
+.ne-resources .ne-toolbar-secondary {
+	row-gap: 6px;
+}

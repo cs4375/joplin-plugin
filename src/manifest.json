@@ -2,7 +2,7 @@
 	"manifest_version": 1,
 	"id": "io.github.cs4375.notes-explorer",
 	"app_min_version": "3.7",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"name": "Notes Explorer",
 	"description": "笔记大纲、双向链接、笔记本目录树与关系图谱（桌面端）",
 	"author": "cs4375",

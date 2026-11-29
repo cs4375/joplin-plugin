@@ -236,12 +236,49 @@ export interface ResourceItem {
 	usedCount: number;
 	unused: boolean;
 	usedBy: { id: string; title: string }[];
+	/** Earliest possible auto-cleanup (Joplin only exposes the policy, not the internal last-seen time). */
+	earliestCleanupAt: number | null;
+	duplicateCount: number;
+}
+
+export interface DuplicateItem {
+	id: string;
+	title: string;
+	size: number;
+	usedCount: number;
+	unused: boolean;
+	updatedTime: number;
+}
+
+export interface DuplicateGroup {
+	key: string;
+	size: number;
+	items: DuplicateItem[];
+	wasted: number;
+}
+
+export interface DuplicateScan {
+	groups: DuplicateGroup[];
+	scannedAt: number;
+	groupCount: number;
+	itemCount: number;
+	wasted: number;
+	skipped: number;
 }
 
 export interface ResourcesState {
 	items: ResourceItem[];
 	policy: { orphanTtlDays: number };
-	stats: { count: number; totalSize: number; unusedCount: number; unusedSize: number };
+	stats: {
+		count: number;
+		totalSize: number;
+		unusedCount: number;
+		unusedSize: number;
+		duplicateGroups: number;
+		duplicateItems: number;
+		duplicateWasted: number;
+	};
+	duplicates: DuplicateScan | null;
 	truncated: boolean;
 }
 
