@@ -18,6 +18,7 @@ interface Row {
 const EMPTY_STATE: OutlineState = {
 	noteId: null,
 	noteTitle: '',
+	inTrash: false,
 	headings: [],
 	maxLevel: 6,
 	truncated: false,
@@ -314,7 +315,8 @@ export class OutlineView implements View {
 
 		const total = this.state.headings.length;
 		const limited = this.effectiveLimit() < this.maxLevel || this.filter.length > 0;
-		this.countEl.textContent = total === 0 ? '' : (limited ? `${visibleRows} / ${total} 个标题` : `${total} 个标题`);
+		const prefix = this.state.inTrash ? '回收站 · ' : '';
+		this.countEl.textContent = total === 0 ? (this.state.inTrash ? '回收站中的笔记' : '') : `${prefix}${limited ? `${visibleRows} / ${total} 个标题` : `${total} 个标题`}`;
 
 		this.footerEl.textContent = this.state.truncated ? '标题数量过多，仅解析前 2000 个' : '';
 		this.footerEl.classList.toggle('ne-hidden', !this.state.truncated);

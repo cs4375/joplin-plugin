@@ -1,4 +1,4 @@
-import { DuplicateScan, ResourceItem, ResourcesState } from '../../shared/types';
+import { DuplicateGroup, DuplicateItem, DuplicateScan, ResourceItem, ResourcesState } from '../../shared/types';
 import { daysLeft, formatBytes, formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
@@ -19,7 +19,7 @@ const EMPTY_STATE: ResourcesState = {
 	truncated: false,
 };
 
-type Filter = 'all' | 'unused' | 'used' | 'duplicates';
+type Filter = 'all' | 'unused' | 'used' | 'trash' | 'duplicates';
 
 export class ResourcesView implements View {
 	private ctx!: ViewContext;
@@ -50,6 +50,7 @@ export class ResourcesView implements View {
 			h('option', { value: 'all', text: '全部' }),
 			h('option', { value: 'unused', text: '未引用' }),
 			h('option', { value: 'used', text: '已引用' }),
+			h('option', { value: 'trash', text: '回收站引用' }),
 			h('option', { value: 'duplicates', text: '重复' }),
 		) as HTMLSelectElement;
 
@@ -65,7 +66,7 @@ export class ResourcesView implements View {
 		this.scanButton = h('button', {
 			class: 'ne-btn',
 			type: 'button',
-			title: '按内容哈希查找重复附件（只读取本地文件）',
+			title: '按磁盘文件内容（SHA-256）查找重复附件',
 			text: '查找重复',
 			onClick: () => { void this.scanDuplicates(); },
 		}) as HTMLButtonElement;
@@ -73,15 +74,15 @@ export class ResourcesView implements View {
 		this.cleanupDuplicatesButton = h('button', {
 			class: 'ne-btn ne-btn-danger',
 			type: 'button',
-			title: '删除未被引用的重复附件（每组保留一个）',
-			text: '清理重复',
+			title: '删除未被任何笔记（含回收站）引用的重复副本，每组保留一个',
+			text: '清理安全副本',
 			onClick: () => { void this.deleteDuplicateUnused(); },
 		}) as HTMLButtonElement;
 
 		const cleanupButton = h('button', {
 			class: 'ne-btn ne-btn-danger',
 			type: 'button',
-			title: '删除所有未引用的附件',
+			title: '删除所有未被任何笔记（含回收站）引用的附件',
 			text: '清理未引用',
 			onClick: () => { void this.deleteUnused(); },
 		});
@@ -140,7 +141,7 @@ export class ResourcesView implements View {
 		try {
 			const scan = await this.ctx.request<DuplicateScan>('resources.scanDuplicates');
 			this.footerEl.textContent = scan.groupCount > 0
-				? `找到 ${scan.groupCount} 组重复（${scan.itemCount} 个文件，可释放 ${formatBytes(scan.wasted)}${scan.skipped ? `，${scan.skipped} 个文件无法校验` : ''}）`
+				? `找到 ${scan.groupCount} 组重复（${scan.itemCount} 个文件，可释放 ${formatBytes(scan.wasted)}；其中可安全删除 ${scan.groups.reduce((sum, group) => sum + group.safeDeleteCount, 0)} 个、${formatBytes(scan.groups.reduce((sum, group) => sum + group.wastedSafe, 0))}${scan.skipped ? `；${scan.skipped} 个文件无法校验` : ''}）`
 				: `没有发现重复附件${scan.skipped ? `（${scan.skipped} 个文件无法校验）` : ''}`;
 		} catch (error) {
 			this.footerEl.textContent = `扫描失败：${error instanceof Error ? error.message : String(error)}`;
@@ -169,6 +170,25 @@ export class ResourcesView implements View {
 		}
 	}
 
+	private async deleteDuplicate(item: DuplicateItem): Promise<void> {
+		try {
+			await this.ctx.request('resources.deleteDuplicate', { resourceId: item.id });
+			await this.reload();
+		} catch (error) {
+			this.footerEl.textContent = `删除失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
+	private async relinkAndDelete(group: DuplicateGroup, item: DuplicateItem): Promise<void> {
+		if (!group.keepId) return;
+		try {
+			await this.ctx.request('resources.relinkAndDelete', { deleteId: item.id, keepId: group.keepId });
+			await this.reload();
+		} catch (error) {
+			this.footerEl.textContent = `改链失败：${error instanceof Error ? error.message : String(error)}`;
+		}
+	}
+
 	private async deleteItem(item: ResourceItem): Promise<void> {
 		try {
 			await this.ctx.request('resources.delete', { resourceId: item.id });
@@ -188,8 +208,9 @@ export class ResourcesView implements View {
 
 	private visibleItems(): ResourceItem[] {
 		return this.state.items.filter(item => {
-			if (this.filter === 'unused' && !item.unused) return false;
-			if (this.filter === 'used' && item.unused) return false;
+			if (this.filter === 'unused' && item.risk !== 'unused') return false;
+			if (this.filter === 'used' && item.risk !== 'used') return false;
+			if (this.filter === 'trash' && item.risk !== 'trash') return false;
 			if (this.filter === 'duplicates' && item.duplicateCount < 2) return false;
 			if (this.search && !`${item.title} ${item.mime}`.toLowerCase().includes(this.search)) return false;
 			return true;
@@ -199,6 +220,10 @@ export class ResourcesView implements View {
 	private render(): void {
 		const items = this.visibleItems();
 		const fragment = document.createDocumentFragment();
+
+		if (this.state.duplicates && this.state.duplicates.groups.length > 0 && this.filter !== 'unused' && this.filter !== 'used' && this.filter !== 'trash') {
+			fragment.append(this.renderDuplicateGroups(this.state.duplicates));
+		}
 
 		if (items.length === 0) {
 			const message = this.state.stats.count === 0
@@ -217,17 +242,107 @@ export class ResourcesView implements View {
 
 	private updateButtons(): void {
 		const scan = this.state.duplicates;
-		this.cleanupDuplicatesButton.disabled = !scan || scan.groupCount === 0;
-		this.cleanupDuplicatesButton.textContent = scan && scan.groupCount > 0
-			? `清理重复（${scan.groupCount}）`
-			: '清理重复';
+		const safe = scan ? scan.groups.reduce((sum, group) => sum + group.safeDeleteCount, 0) : 0;
+		this.cleanupDuplicatesButton.disabled = !scan || safe === 0;
+		this.cleanupDuplicatesButton.textContent = safe > 0 ? `清理安全副本（${safe}）` : '清理安全副本';
+	}
+
+	private renderDuplicateGroups(scan: DuplicateScan): HTMLElement {
+		const rows = scan.groups.map(group => this.renderDuplicateGroup(group));
+		const safeWasted = scan.groups.reduce((sum, group) => sum + group.wastedSafe, 0);
+
+		return h('section', { class: 'ne-section ne-dup-section' },
+			h('div', { class: 'ne-section-header ne-section-header-static' },
+				h('span', { class: 'ne-section-title', text: '重复分组' }),
+				h('span', { class: 'ne-count', text: `${scan.groupCount} 组` }),
+				h('span', { class: 'ne-badge', text: `可安全释放 ${formatBytes(safeWasted)}` }),
+			),
+			h('div', { class: 'ne-section-body' }, ...rows),
+		);
+	}
+
+	private renderDuplicateGroup(group: DuplicateGroup): HTMLElement {
+		const copies = group.items.map(item => this.renderDuplicateCopy(group, item));
+
+		return h('div', { class: 'ne-dup-group' },
+			h('div', { class: 'ne-dup-head' },
+				h('span', { class: 'ne-dup-size', text: formatBytes(group.size) }),
+				h('span', { class: 'ne-row-meta', text: `${group.items.length} 个副本 · 可安全删除 ${group.safeDeleteCount} 个` }),
+			),
+			...copies,
+		);
+	}
+
+	private renderDuplicateCopy(group: DuplicateGroup, item: DuplicateItem): HTMLElement {
+		const isKeep = item.id === group.keepId;
+		const actions: HTMLElement[] = [];
+
+		if (isKeep) {
+			actions.push(h('span', { class: 'ne-badge ne-badge-keep', title: '建议保留的副本', text: '保留' }));
+		} else if (item.safeToDelete) {
+			actions.push(h('button', {
+				class: 'ne-icon-btn ne-icon-btn-danger',
+				type: 'button',
+				title: '删除这个未被引用的副本',
+				text: '✕',
+				onClick: () => { void this.deleteDuplicate(item); },
+			}));
+		} else if (item.usedCount > 0) {
+			actions.push(h('button', {
+				class: 'ne-btn ne-btn-small',
+				type: 'button',
+				title: '把引用改到保留副本，然后删除这个副本（会修改笔记正文）',
+				text: '合并引用并删除',
+				onClick: () => { void this.relinkAndDelete(group, item); },
+			}));
+		} else {
+			actions.push(h('button', {
+				class: 'ne-icon-btn ne-icon-btn-danger',
+				type: 'button',
+				title: '该副本仅被回收站笔记引用，删除后恢复笔记会断链',
+				text: '✕',
+				onClick: () => { void this.deleteDuplicate(item); },
+			}));
+		}
+
+		const refs: HTMLElement[] = [];
+		for (const ref of item.usedBy.slice(0, 5)) {
+			refs.push(h('button', {
+				class: 'ne-link-btn',
+				type: 'button',
+				title: ref.snippet || `第 ${ref.line + 1} 行`,
+				text: `${ref.title} · 第 ${ref.line + 1} 行`,
+				onClick: () => { void this.openNote(ref.id); },
+			}));
+		}
+		for (const note of item.trashUsedBy.slice(0, 5)) {
+			refs.push(h('span', { class: 'ne-ref-trash', text: `${note.title}（回收站）` }));
+		}
+
+		return h('div', { class: 'ne-dup-copy' },
+			h('div', { class: 'ne-row-title-row' },
+				h('span', { class: 'ne-row-title', text: item.title || item.id.slice(0, 8) }),
+				...actions,
+			),
+			h('div', { class: 'ne-row-meta-row' },
+				h('span', {
+					class: `ne-row-meta${item.safeToDelete ? '' : ' ne-cleanup-warn'}`,
+					text: item.reason,
+				}),
+			),
+			refs.length > 0 ? h('div', { class: 'ne-row-meta-row ne-wrap' }, ...refs) : null,
+		);
 	}
 
 	private renderRow(item: ResourceItem): HTMLElement {
+		const riskText = item.risk === 'used'
+			? `被 ${item.usedCount} 处引用`
+			: (item.risk === 'trash' ? '仅被回收站引用' : '未引用');
+
 		const badges: HTMLElement[] = [
 			h('span', {
-				class: `ne-badge${item.unused ? ' ne-badge-danger' : ''}`,
-				text: item.unused ? '未引用' : `被 ${item.usedCount} 处引用`,
+				class: `ne-badge${item.risk === 'unused' ? ' ne-badge-danger' : (item.risk === 'trash' ? ' ne-badge-warn' : '')}`,
+				text: riskText,
 			}),
 		];
 
@@ -239,49 +354,47 @@ export class ResourcesView implements View {
 			}));
 		}
 
-		const usedBy = item.usedBy.length > 0
-			? h('div', { class: 'ne-row-meta-row ne-wrap' },
-				...item.usedBy.map(note => h('button', {
-					class: 'ne-link-btn',
-					type: 'button',
-					title: `打开「${note.title}」`,
-					text: note.title,
-					onClick: () => { void this.openNote(note.id); },
-				})),
-			)
-			: null;
-
-		const cleanup = this.cleanupText(item);
+		const refs = [
+			...item.usedBy.slice(0, 3).map(ref => h('button', {
+				class: 'ne-link-btn',
+				type: 'button',
+				title: ref.snippet || `第 ${ref.line + 1} 行`,
+				text: ref.title,
+				onClick: () => { void this.openNote(ref.id); },
+			})),
+			...item.trashUsedBy.slice(0, 3).map(note => h('span', { class: 'ne-ref-trash', text: `${note.title}（回收站）` })),
+		];
 
 		return h('div', { class: 'ne-row ne-row-block' },
 			h('div', { class: 'ne-row-title-row' },
 				h('span', { class: 'ne-row-title', text: item.title || '(未命名附件)' }),
-				h('button', {
+				item.cleanupSafe ? h('button', {
 					class: 'ne-icon-btn ne-icon-btn-danger',
 					type: 'button',
-					title: '删除附件',
+					title: '删除附件（未被任何笔记引用）',
 					text: '✕',
 					onClick: () => { void this.deleteItem(item); },
-				}),
+				}) : null,
 			),
 			h('div', { class: 'ne-row-meta-row' }, ...badges,
 				h('span', { class: 'ne-row-meta', text: `${formatBytes(item.size)} · ${item.mime || '未知类型'} · ${formatDateTime(item.updatedTime)}` }),
 			),
 			h('div', { class: 'ne-row-meta-row' },
 				h('span', {
-					class: `ne-row-meta${item.unused ? ' ne-cleanup-warn' : ''}`,
-					title: item.unused
-						? 'Joplin 的清理计时从「最后一次被笔记引用」开始，该时间未通过 API 暴露，因此这里只是最早可能清理时间'
-						: '仍被笔记引用的附件不会被 Joplin 自动清理',
-					text: cleanup,
+					class: `ne-row-meta${item.risk === 'unused' ? ' ne-cleanup-warn' : ''}`,
+					title: item.risk === 'trash'
+						? '仍被回收站中的笔记引用；Joplin 不会自动清理，恢复笔记后仍会使用'
+						: (item.risk === 'unused' ? 'Joplin 的清理计时从「最后一次被引用」开始，该时间未通过 API 暴露，因此这里只是最早可能清理时间' : '仍被笔记引用的附件不会被 Joplin 自动清理'),
+					text: this.cleanupText(item),
 				}),
 			),
-			usedBy,
+			refs.length > 0 ? h('div', { class: 'ne-row-meta-row ne-wrap' }, ...refs) : null,
 		);
 	}
 
 	private cleanupText(item: ResourceItem): string {
-		if (!item.unused) return '自动清理：不会（仍被引用）';
+		if (item.risk === 'used') return '自动清理：不会（仍被引用）';
+		if (item.risk === 'trash') return '自动清理：不会（仍被回收站笔记引用）';
 
 		const ttl = this.state.policy.orphanTtlDays;
 		if (!item.earliestCleanupAt) return `自动清理：未引用超过 ${ttl} 天后`;
@@ -296,12 +409,8 @@ export class ResourcesView implements View {
 		const stats = this.state.stats;
 		const parts = [`${stats.count} 个附件 · 共 ${formatBytes(stats.totalSize)}`];
 
-		if (stats.unusedCount > 0) {
-			parts.push(`未引用 ${stats.unusedCount} 个 · ${formatBytes(stats.unusedSize)}`);
-		}
-		if (stats.duplicateGroups > 0) {
-			parts.push(`重复 ${stats.duplicateGroups} 组 · 可释放 ${formatBytes(stats.duplicateWasted)}`);
-		}
+		if (stats.unusedCount > 0) parts.push(`未引用 ${stats.unusedCount} 个 · ${formatBytes(stats.unusedSize)}`);
+		if (stats.duplicateGroups > 0) parts.push(`重复 ${stats.duplicateGroups} 组 · 可释放 ${formatBytes(stats.duplicateWasted)}`);
 		if (visible !== stats.count) parts.push(`当前显示 ${visible} 个`);
 		if (this.state.truncated) parts.push('仅显示前 2000 个');
 
@@ -312,11 +421,12 @@ export class ResourcesView implements View {
 		const ttl = this.state.policy.orphanTtlDays;
 		const scan = this.state.duplicates;
 		const lines = [
-			`未引用附件：Joplin 在启动时 + 每 4 小时检查，超过 ${ttl} 天未引用会被自动清理（计时从最后一次被引用开始）。`,
-			'「查找重复」会读取并哈希本地附件文件（只读，不上传）；大文件（>128MB）会跳过校验。',
+			'引用分级：已引用 / 仅被回收站引用 / 未引用（仅“未引用”可安全删除）。',
+			`未引用附件由 Joplin 在启动时 + 每 4 小时检查，超过 ${ttl} 天未引用会被自动清理（计时从最后一次被引用开始，API 不暴露该时间）。`,
+			'「查找重复」读取并哈希本地文件（只读）；「合并引用并删除」会先改写笔记正文再删除附件（Joplin 历史记录可找回旧版本）。',
 		];
 		if (scan) {
-			lines.push(`上次扫描：${formatDateTime(scan.scannedAt)} · ${scan.groupCount} 组重复 · 可释放 ${formatBytes(scan.wasted)}`);
+			lines.push(`上次扫描：${formatDateTime(scan.scannedAt)} · ${scan.groupCount} 组 · 可安全释放 ${formatBytes(scan.groups.reduce((sum, group) => sum + group.wastedSafe, 0))}`);
 		}
 		this.footerEl.textContent = lines.join('\n');
 	}

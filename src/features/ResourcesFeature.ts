@@ -3,21 +3,28 @@ import { DAY_MS } from '../core/retention';
 import { summarizeResources } from '../core/resourceSummary';
 import { groupDuplicates } from '../core/resourceDuplicates';
 import { fileSize, hashFile, MAX_HASH_BYTES } from '../core/resourceFingerprint';
+import { parseNoteLinks } from '../core/LinkParser';
+import { replaceResourceLinks } from '../core/relink';
 import { Feature, FeatureContext, RpcHandler } from './Feature';
 import { Logger } from '../logger';
 import { BacklinksFeature } from './BacklinksFeature';
-import { DuplicateScan, ResourceItem, ResourcesState } from '../shared/types';
+import { DuplicateScan, ResourceItem, ResourceRef, ResourceRisk, ResourcesState } from '../shared/types';
 
 const MAX_ITEMS = 2000;
+const TRASH_USAGE_TTL = 15_000;
 
 /**
  * Attachment (resource) manager.
  *
- * "Unused" means no indexed note links to the resource. Joplin's own cleanup
- * removes such resources after `revisionService.ttlDays` days (default 90) on
- * its 4-hourly maintenance, so this panel shows usage, the retention policy and
- * an earliest-possible cleanup date (Joplin does not expose the internal
- * last-seen timestamp). Duplicate detection hashes local files on demand.
+ * Safety model:
+ * - "used"   -> referenced by at least one active note;
+ * - "trash"  -> only referenced by notes currently in the trash (deleting it would
+ *               break those notes once restored, so it is NOT safe to delete);
+ * - "unused" -> no active or trashed note references it (safe to delete).
+ *
+ * Duplicate detection hashes the actual files on disk. Cleanup only ever removes
+ * "unused" copies; referenced copies can only be removed through the explicit
+ * "relink then delete" action, which rewrites note bodies first.
  */
 export class ResourcesFeature implements Feature {
 	readonly id = 'resources';
@@ -30,8 +37,9 @@ export class ResourcesFeature implements Feature {
 	private cacheTtl = 10_000;
 	private duplicates: DuplicateScan | null = null;
 	private hashCache = new Map<string, string | null>();
-	/** Actual on-disk sizes learned during the last scan (DB sizes can be stale). */
 	private actualSizes = new Map<string, number>();
+	private trashUsage: Map<string, { id: string; title: string }[]> | null = null;
+	private trashUsageAt = 0;
 
 	constructor(
 		private adapter: JoplinAdapter,
@@ -54,23 +62,22 @@ export class ResourcesFeature implements Feature {
 
 			const toDelete: { id: string; title: string }[] = [];
 			for (const group of scan.groups) {
-				const used = group.items.filter(item => !item.unused);
-				const keep = used[0] ?? group.items.slice().sort((a, b) => b.updatedTime - a.updatedTime)[0];
 				for (const item of group.items) {
-					if (item.id !== keep.id && item.unused) toDelete.push({ id: item.id, title: item.title });
+					if (!item.safeToDelete || item.id === group.keepId) continue;
+					toDelete.push({ id: item.id, title: item.title });
 				}
 			}
 
 			if (toDelete.length === 0) return { deleted: 0 };
 
-			const wasted = scan.groups
+			const bytes = scan.groups
 				.flatMap(group => group.items)
 				.filter(item => toDelete.some(entry => entry.id === item.id))
 				.reduce((sum, item) => sum + item.size, 0);
 
 			const ok = await ctx.adapter.confirm(
-				`删除 ${toDelete.length} 个未被引用的重复附件（每组保留一个）？\n可释放约 ${formatMb(wasted)}。`,
-				'删除重复项',
+				`删除 ${toDelete.length} 个未被任何笔记（含回收站）引用的重复附件？\n每组保留一个副本，可释放约 ${formatSize(bytes)}。`,
+				'删除安全副本',
 			);
 			if (!ok) return { deleted: 0 };
 
@@ -84,8 +91,139 @@ export class ResourcesFeature implements Feature {
 				}
 			}
 
-			this.cache = null;
-			this.duplicates = null;
+			this.invalidateAfterMutation();
+			this.backlinks.scheduleRebuild(ctx);
+			await this.broadcastState(ctx);
+			return { deleted };
+		},
+
+		'resources.deleteDuplicate': async (params, ctx) => {
+			const resourceId = typeof params.resourceId === 'string' ? params.resourceId : '';
+			if (!resourceId) throw new Error('缺少 resourceId');
+
+			const scan = this.duplicates ?? await this.scanDuplicates(ctx);
+			const item = scan.groups.flatMap(group => group.items).find(entry => entry.id === resourceId);
+			if (!item) throw new Error('该附件不在重复分组中，请重新扫描');
+
+			if (item.usedCount > 0) {
+				throw new Error('该副本仍被笔记引用；请使用「合并引用并删除」，或先在笔记中取消引用');
+			}
+
+			const warnings: string[] = [`永久删除附件「${item.title}」？`];
+			if (item.trashUsedBy.length > 0) {
+				warnings.push(`它仍被 ${item.trashUsedBy.length} 篇回收站笔记引用，删除后这些笔记恢复时会断链：`);
+				warnings.push(...item.trashUsedBy.map(note => `· ${note.title}`));
+			}
+
+			const ok = await ctx.adapter.confirm(warnings.join('\n'), '删除');
+			if (!ok) return { deleted: false };
+
+			await ctx.adapter.deleteResource(resourceId);
+			this.invalidateAfterMutation();
+			this.backlinks.scheduleRebuild(ctx);
+			await this.broadcastState(ctx);
+			return { deleted: true };
+		},
+
+		/**
+		 * Rewrites every reference to `deleteId` so it points at `keepId`, then deletes
+		 * `deleteId`. Preflights all notes first: if any note is locked/encrypted or cannot
+		 * be rewritten, nothing is changed.
+		 */
+		'resources.relinkAndDelete': async (params, ctx) => {
+			const deleteId = typeof params.deleteId === 'string' ? params.deleteId : '';
+			const keepId = typeof params.keepId === 'string' ? params.keepId : '';
+			if (!deleteId || !keepId || deleteId === keepId) throw new Error('参数无效');
+
+			await this.backlinks.ensureIndex(ctx);
+			const index = this.backlinks.getIndex();
+			const refs = index.getIncoming(deleteId).filter(ref => index.hasNote(ref.sourceId));
+			const noteIds = Array.from(new Set(refs.map(ref => ref.sourceId)));
+			if (noteIds.length === 0) throw new Error('该附件没有被笔记引用，可直接删除');
+
+			const plans: { noteId: string; body: string; count: number }[] = [];
+			const blocked: string[] = [];
+
+			for (const noteId of noteIds) {
+				const note = await ctx.adapter.noteForEditing(noteId);
+				if (!note || note.locked || note.encrypted) {
+					blocked.push(index.getNote(noteId)?.title ?? noteId);
+					continue;
+				}
+				const { body, count } = replaceResourceLinks(note.body, deleteId, keepId);
+				if (count === 0) {
+					blocked.push(index.getNote(noteId)?.title ?? noteId);
+					continue;
+				}
+				plans.push({ noteId, body, count });
+			}
+
+			if (blocked.length > 0) {
+				throw new Error(`有 ${blocked.length} 篇笔记无法自动改链（锁定/加密/未找到引用），已中止，不会删除任何文件：${blocked.slice(0, 5).join('、')}`);
+			}
+
+			const totalLinks = plans.reduce((sum, plan) => sum + plan.count, 0);
+			const deleteTitle = this.duplicates?.groups
+				.flatMap(group => group.items)
+				.find(item => item.id === deleteId)?.title ?? deleteId.slice(0, 8);
+			const keepTitle = this.duplicates?.groups
+				.flatMap(group => group.items)
+				.find(item => item.id === keepId)?.title ?? keepId.slice(0, 8);
+
+			const ok = await ctx.adapter.confirm(
+				`把 ${plans.length} 篇笔记中的 ${totalLinks} 处引用从「${deleteTitle}」改为「${keepTitle}」，然后删除「${deleteTitle}」？\n\n这会修改笔记正文；Joplin 的历史记录仍可找回旧版本。`,
+				'改链并删除',
+			);
+			if (!ok) return { relinked: 0, deleted: false };
+
+			let relinked = 0;
+			for (const plan of plans) {
+				try {
+					await ctx.adapter.updateNoteBody(plan.noteId, plan.body);
+					relinked++;
+				} catch (error) {
+					this.logger.warn(`could not relink note ${plan.noteId}`, error);
+				}
+			}
+
+			if (relinked !== plans.length) {
+				// Do not delete if some notes could not be updated - that would break them.
+				this.invalidateAfterMutation();
+				this.backlinks.scheduleRebuild(ctx);
+				await this.broadcastState(ctx);
+				throw new Error(`只有 ${relinked}/${plans.length} 篇笔记改链成功，已保留附件未删除`);
+			}
+
+			await ctx.adapter.deleteResource(deleteId);
+			this.invalidateAfterMutation();
+			this.backlinks.scheduleRebuild(ctx);
+			await this.broadcastState(ctx);
+			return { relinked, deleted: true };
+		},
+
+		'resources.deleteUnused': async (_params, ctx) => {
+			const state = await this.buildState(ctx, true);
+			const unused = state.items.filter(item => item.cleanupSafe);
+			if (unused.length === 0) return { deleted: 0 };
+
+			const bytes = unused.reduce((sum, item) => sum + item.size, 0);
+			const ok = await ctx.adapter.confirm(
+				`删除 ${unused.length} 个未被任何笔记（含回收站）引用的附件？\n共 ${formatSize(bytes)}，此操作不可恢复。`,
+				'全部删除',
+			);
+			if (!ok) return { deleted: 0 };
+
+			let deleted = 0;
+			for (const item of unused) {
+				try {
+					await ctx.adapter.deleteResource(item.id);
+					deleted++;
+				} catch (error) {
+					this.logger.warn(`could not delete resource ${item.id}`, error);
+				}
+			}
+
+			this.invalidateAfterMutation();
 			this.backlinks.scheduleRebuild(ctx);
 			await this.broadcastState(ctx);
 			return { deleted };
@@ -104,14 +242,15 @@ export class ResourcesFeature implements Feature {
 
 			const state = await this.buildState(ctx);
 			const item = state.items.find(entry => entry.id === resourceId);
-			const label = item?.title || resourceId.slice(0, 8);
-			const ok = await ctx.adapter.confirm(`永久删除附件「${label}」？\n引用它的笔记将显示为断链。`, '删除附件');
+			if (!item) throw new Error('找不到该附件');
+			if (!item.cleanupSafe) throw new Error('该附件仍被笔记引用，不能直接删除');
+
+			const ok = await ctx.adapter.confirm(`永久删除附件「${item.title}」？\n引用它的笔记将显示为断链。`, '删除附件');
 			if (!ok) return { deleted: false };
 
 			await ctx.adapter.deleteResource(resourceId);
-			this.cache = null;
-			this.duplicates = null;
 			this.logger.info(`deleted resource ${resourceId}`);
+			this.invalidateAfterMutation();
 			this.backlinks.scheduleRebuild(ctx);
 			await this.broadcastState(ctx);
 			return { deleted: true };
@@ -123,22 +262,50 @@ export class ResourcesFeature implements Feature {
 	}
 
 	async onSyncComplete(ctx: FeatureContext): Promise<void> {
+		this.invalidateAfterMutation();
+		await this.broadcastState(ctx);
+	}
+
+	private invalidateAfterMutation(): void {
 		this.cache = null;
 		this.duplicates = null;
+		this.trashUsage = null;
+		this.trashUsageAt = 0;
 		this.hashCache.clear();
 		this.actualSizes.clear();
-		await this.broadcastState(ctx);
 	}
 
 	private async broadcastState(ctx: FeatureContext): Promise<void> {
 		ctx.broadcast('feature:state', { featureId: this.id, state: await this.buildState(ctx, true) });
 	}
 
+	private async ensureTrashUsage(ctx: FeatureContext): Promise<Map<string, { id: string; title: string }[]>> {
+		if (this.trashUsage && Date.now() - this.trashUsageAt < TRASH_USAGE_TTL) return this.trashUsage;
+
+		const usage = new Map<string, { id: string; title: string }[]>();
+		try {
+			const notes = await ctx.adapter.trashNotesWithBodies();
+			for (const note of notes) {
+				for (const link of parseNoteLinks(note.body)) {
+					const list = usage.get(link.targetId) ?? [];
+					if (!list.some(entry => entry.id === note.id)) list.push({ id: note.id, title: note.title });
+					usage.set(link.targetId, list);
+				}
+			}
+		} catch (error) {
+			this.logger.warn('could not scan trash for resource usage', error);
+		}
+
+		this.trashUsage = usage;
+		this.trashUsageAt = Date.now();
+		return usage;
+	}
+
 	private async scanDuplicates(ctx: FeatureContext): Promise<DuplicateScan> {
 		const state = await this.buildState(ctx, true);
+		const trashUsage = await this.ensureTrashUsage(ctx);
 
-		// Pre-filter on the *actual file size on disk* (not the size stored in the DB,
-		// which can be stale): only files of the same real size can be duplicates.
+		// Pre-filter on the *actual file size on disk* (not the DB size, which can be stale).
 		const entries: { item: ResourceItem; filePath: string; size: number }[] = [];
 		let unavailable = 0;
 
@@ -170,8 +337,6 @@ export class ResourcesFeature implements Feature {
 				const cacheKey = `${item.id}:${size}:${item.updatedTime}`;
 				let hash = this.hashCache.get(cacheKey);
 
-				// Only successful hashes are cached: a file may become available later
-				// (e.g. after sync), so failures are retried on the next scan.
 				if (hash === undefined) {
 					hash = await hashFile(filePath, MAX_HASH_BYTES);
 					if (hash) this.hashCache.set(cacheKey, hash);
@@ -180,11 +345,12 @@ export class ResourcesFeature implements Feature {
 				candidates.push({
 					id: item.id,
 					title: item.title,
-					// The duplicate group reports the real on-disk size.
 					size,
 					usedCount: item.usedCount,
 					updatedTime: item.updatedTime,
 					hash,
+					usedBy: item.usedBy,
+					trashUsedBy: trashUsage.get(item.id) ?? [],
 				});
 			}
 		}
@@ -200,35 +366,37 @@ export class ResourcesFeature implements Feature {
 
 		await this.backlinks.ensureIndex(ctx);
 		const index = this.backlinks.getIndex();
+		const trashUsage = await this.ensureTrashUsage(ctx);
+
 		const global = await ctx.adapter.globalValues(['revisionService.ttlDays']);
 		const parsedTtl = Number(global['revisionService.ttlDays']);
 		const orphanTtlDays = Number.isFinite(parsedTtl) ? Math.min(99999, Math.max(1, Math.round(parsedTtl))) : 90;
 
 		const resources = await this.adapter.listResourcesDetailed();
 		const usage = new Map<string, number>();
-		const usedBy = new Map<string, { id: string; title: string }[]>();
+		const usedBy = new Map<string, ResourceRef[]>();
+		const trashUsedBy = new Map<string, { id: string; title: string }[]>();
 
 		for (const resource of resources) {
 			const refs = index.getIncoming(resource.id).filter(ref => index.hasNote(ref.sourceId));
 			usage.set(resource.id, refs.length);
 
 			const seen = new Set<string>();
-			const notes: { id: string; title: string }[] = [];
+			const details: ResourceRef[] = [];
 			for (const ref of refs) {
 				if (seen.has(ref.sourceId)) continue;
 				seen.add(ref.sourceId);
 				const note = index.getNote(ref.sourceId);
-				notes.push({ id: ref.sourceId, title: note?.title ?? ref.sourceId });
-				if (notes.length >= 3) break;
+				details.push({
+					id: ref.sourceId,
+					title: note?.title ?? ref.sourceId,
+					line: ref.line,
+					snippet: ref.snippet,
+				});
+				if (details.length >= 10) break;
 			}
-			usedBy.set(resource.id, notes);
-		}
-
-		const duplicateCounts = new Map<string, number>();
-		if (this.duplicates) {
-			for (const group of this.duplicates.groups) {
-				for (const item of group.items) duplicateCounts.set(item.id, group.items.length);
-			}
+			usedBy.set(resource.id, details);
+			trashUsedBy.set(resource.id, trashUsage.get(resource.id) ?? []);
 		}
 
 		// Prefer real on-disk sizes when they are known (learned by a previous scan).
@@ -237,12 +405,30 @@ export class ResourcesFeature implements Feature {
 			size: this.actualSizes.get(resource.id) ?? resource.size,
 		}));
 		const { items, stats } = summarizeResources(sized, usage);
-		const withDetails: ResourceItem[] = items.map(item => ({
-			...item,
-			usedBy: usedBy.get(item.id) ?? [],
-			earliestCleanupAt: item.unused ? item.updatedTime + orphanTtlDays * DAY_MS : null,
-			duplicateCount: duplicateCounts.get(item.id) ?? 0,
-		}));
+
+		const duplicateCounts = new Map<string, number>();
+		if (this.duplicates) {
+			for (const group of this.duplicates.groups) {
+				for (const item of group.items) duplicateCounts.set(item.id, group.items.length);
+			}
+		}
+
+		const withDetails: ResourceItem[] = items.map(item => {
+			const trashRefs = trashUsedBy.get(item.id) ?? [];
+			const refs = usedBy.get(item.id) ?? [];
+			const risk: ResourceRisk = refs.length > 0 ? 'used' : (trashRefs.length > 0 ? 'trash' : 'unused');
+			const cleanupSafe = risk === 'unused';
+
+			return {
+				...item,
+				usedBy: refs,
+				trashUsedBy: trashRefs,
+				risk,
+				cleanupSafe,
+				earliestCleanupAt: cleanupSafe ? item.updatedTime + orphanTtlDays * DAY_MS : null,
+				duplicateCount: duplicateCounts.get(item.id) ?? 0,
+			};
+		});
 
 		const state: ResourcesState = {
 			items: withDetails.slice(0, MAX_ITEMS),
@@ -262,7 +448,7 @@ export class ResourcesFeature implements Feature {
 	}
 }
 
-function formatMb(bytes: number): string {
+function formatSize(bytes: number): string {
 	if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

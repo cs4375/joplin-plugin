@@ -465,15 +465,36 @@ type TreeNode =
 
 ### 5.9 附件管理（M6 + v0.7.0）
 
-- 列表：大小 / 类型 / 更新时间 / 被引用次数 / 引用它的笔记（可跳转）
-- 统计：总数、总大小、未引用数量与占用；筛选「全部 / 未引用 / 已引用 / 重复」+ 关键字
-- **重复检测**：通过 `joplin.data.resourcePath()` 取得磁盘文件，**按实际文件大小预筛**（不依赖 DB 的 size），
-  再流式读取内容计算 SHA-256 分组；缺失或 >128MB 的文件计入 skipped；
-  「清理重复」每组保留一个，只删除未被引用的副本（避免打断引用）
-- **清理时间**：已引用 → 不会自动清理；未引用 → 显示 `updated_time + TTL` 的**最早**清理时间
-  （Joplin 内部 `note_resources.last_seen_time` 未通过 API 暴露，UI 已明确标注为「最早」）
-- 「清理未引用」批量删除（确认）；单个删除（确认）；删除后触发链接索引重建
-- 底部说明 Joplin 的自动清理策略（默认 90 天 / 每 4 小时）
+- 列表：大小 / 类型 / 更新时间 / **引用分级** / 引用它的笔记（标题 + 行号 + 上下文）
+- **引用分级**（决定可清理性）：
+  - `used`：至少 1 篇正常笔记引用 → 不可删，只能「合并引用并删除」
+  - `trash`：仅回收站笔记引用 → 不可安全删除；提供带断链警告的删除
+  - `unused`：正常与回收站都不引用 → 安全删除；显示最早自动清理时间
+- 回收站引用通过解析 `include_deleted=1` 的笔记正文得到（TTL 15s 缓存），不进入全局链接索引
+- **重复检测**：`resourcePath()` 读磁盘文件，**按实际文件大小预筛**，流式 SHA-256 分组；
+  缺失或 >128MB 计入 skipped；分组给出保留建议（used > trash > 最新）、每个副本的引用详情、
+  安全可删数量与可释放空间
+- **合并引用并删除**：两阶段——先预检全部引用笔记（锁定/加密/找不到引用则整体中止），
+  再逐篇读最新正文替换 `:/oldId`、`joplin://oldId`，全部成功后才删除旧附件；
+  会调用 `PUT /notes/:id { body }`，因此属于「显式管理写入」
+- **清理时间**：used/trash → 不会自动清理；unused → 显示 `updated_time + TTL` 的**最早**清理时间
+  （`note_resources.last_seen_time` 未通过 API 暴露，UI 标注为「最早」）
+- 过滤器：全部 / 未引用 / 已引用 / 回收站引用 / 重复；删除后触发链接索引重建
+
+### 5.9.1 回收站 / 历史笔记在各功能中的行为
+
+| 功能 | 行为 |
+|---|---|
+| 大纲 | 可解析回收站笔记，计数显示「回收站 ·」 |
+| 反链 / 未链接提及 | 回收站笔记不参与索引；选中时显示提示 |
+| 目录树 | 过滤已删除笔记本/笔记 |
+| 图谱 | 不包含回收站节点及边 |
+| 回收站 / 历史 | 到期倒计时；恢复后重新索引 |
+| 附件 / 重复 | 回收站引用单独计数，阻止「安全删除」与错误保留选择 |
+| 独立窗口 | 与面板共享状态 |
+
+> 索引构建只拉取未删除笔记；`noteById` 对已删除笔记返回 null → 增量索引会移除；
+> 恢复笔记后通过 note 事件或同步触发重建。
 
 ### 5.10 独立窗口（v0.7.0）
 
@@ -642,6 +663,7 @@ onStart:
 | 恢复历史版本 | 命令 `restoreNoteRevision` | 二次确认（当前内容先存为历史） |
 | 删除历史 | `DELETE /revisions/:id` / `DELETE /notes/:id/revisions` | 二次确认 |
 | 删除附件 | `DELETE /resources/:id` | 二次确认 |
+| 合并引用并删除 | `PUT /notes/:id { body }` + `DELETE /resources/:id` | 预检全部引用笔记 + 二次确认 |
 
 核查方法（每次发版前执行）：
 
@@ -769,9 +791,14 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
       可能与 Joplin 的 `note_resources` 有短暂偏差，所以删除前有确认框与提示。
     - **超期的回收站条目通常在 Joplin 启动时就被删除**，因此「已过期」状态很少能被看到；
       这是 Joplin 的行为，UI 已明确说明。
-17. **独立窗口**没有官方 API 支持：`views.dialogs` 是应用内模态层（且不支持 RPC），因此改用
+17. **附件引用的三级分类**必须在删除前计算：正常引用、仅回收站引用、未引用。
+    回收站笔记不进入全局索引，因此扫描 `include_deleted=1` 的正文单独维护引用集合；
+    否则「仅被回收站引用」的附件会被误判为未引用并删除，恢复笔记后断链。
+18. **合并引用并删除**采用两阶段提交：先读取所有引用笔记并检查锁定/加密，
+    全部可改才写正文（`PUT /notes/:id { body }`），最后删除资源；任一步失败都保留文件。
+19. **独立窗口**没有官方 API 支持：`views.dialogs` 是应用内模态层（且不支持 RPC），因此改用
     `window.open` + 同源 `postMessage` 桥接面板的 `webviewApi`。实现要点见 §5.10。
-18. 已实现文件：`src/index.ts`、`src/adapter/`、
+20. 已实现文件：`src/index.ts`、`src/adapter/`、
    `src/core/{slug,OutlineBuilder,markdownScan,LinkParser,LinkIndex,LinkIndexer,NotebookTree,MentionMatcher,MentionScanner,GraphBuilder,snippet,retention,resourceSummary}.ts`、
    `src/features/{Feature,registry,TocFeature,BacklinksFeature,NotebookTreeFeature,GraphFeature,TrashFeature,ResourcesFeature}.ts`、
    `src/persistence/IndexStore.ts`、`src/panel/{PanelManager,protocol}.ts`、

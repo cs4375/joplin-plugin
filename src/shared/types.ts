@@ -82,6 +82,7 @@ export interface OutlineHeading {
 export interface OutlineState {
 	noteId: string | null;
 	noteTitle: string;
+	inTrash: boolean;
 	headings: OutlineHeading[];
 	maxLevel: number;
 	truncated: boolean;
@@ -185,6 +186,7 @@ export interface GraphState {
 export interface BacklinksState {
 	noteId: string | null;
 	noteTitle: string;
+	inTrash: boolean;
 	noteFolderPath: string;
 	backlinks: BacklinkRef[];
 	backlinksTruncated: boolean;
@@ -227,6 +229,15 @@ export interface TrashState {
 	revisions: RevisionInfo[];
 }
 
+export interface ResourceRef {
+	id: string;
+	title: string;
+	line: number;
+	snippet: string;
+}
+
+export type ResourceRisk = 'used' | 'trash' | 'unused';
+
 export interface ResourceItem {
 	id: string;
 	title: string;
@@ -235,7 +246,12 @@ export interface ResourceItem {
 	updatedTime: number;
 	usedCount: number;
 	unused: boolean;
-	usedBy: { id: string; title: string }[];
+	usedBy: ResourceRef[];
+	/** Notes currently in the trash that still reference this resource. */
+	trashUsedBy: { id: string; title: string }[];
+	risk: ResourceRisk;
+	/** Safe to delete without breaking any note (active or in trash). */
+	cleanupSafe: boolean;
 	/** Earliest possible auto-cleanup (Joplin only exposes the policy, not the internal last-seen time). */
 	earliestCleanupAt: number | null;
 	duplicateCount: number;
@@ -248,6 +264,10 @@ export interface DuplicateItem {
 	usedCount: number;
 	unused: boolean;
 	updatedTime: number;
+	usedBy: ResourceRef[];
+	trashUsedBy: { id: string; title: string }[];
+	safeToDelete: boolean;
+	reason: string;
 }
 
 export interface DuplicateGroup {
@@ -255,6 +275,10 @@ export interface DuplicateGroup {
 	size: number;
 	items: DuplicateItem[];
 	wasted: number;
+	/** Item that should be kept (a referenced copy if possible). */
+	keepId: string | null;
+	safeDeleteCount: number;
+	wastedSafe: number;
 }
 
 export interface DuplicateScan {

@@ -7,7 +7,16 @@ import { groupDuplicates } from '../src/core/resourceDuplicates';
 import { hashFile } from '../src/core/resourceFingerprint';
 
 function candidate(id: string, size: number, hash: string | null, usedCount = 0, updatedTime = 1) {
-	return { id, title: `${id}.png`, size, hash, usedCount, updatedTime };
+	return {
+		id,
+		title: `${id}.png`,
+		size,
+		hash,
+		usedCount,
+		updatedTime,
+		usedBy: usedCount > 0 ? [{ id: `note-${id}`, title: 'note', line: 0, snippet: '' }] : [],
+		trashUsedBy: [],
+	};
 }
 
 test('groups files with identical size and hash', () => {
@@ -32,6 +41,33 @@ test('places used copies first when sorting a group', () => {
 		candidate('used', 10, 'h', 3, 1),
 	]);
 	assert.deepEqual(scan.groups[0].items.map(item => item.id), ['used', 'unused']);
+});
+
+test('marks safe-to-delete copies and keeps a referenced copy', () => {
+	const scan = groupDuplicates([
+		candidate('used', 10, 'h', 1, 1),
+		{ ...candidate('trash', 10, 'h', 0, 2), trashUsedBy: [{ id: 't1', title: 'trashed note' }] },
+		candidate('unused', 10, 'h', 0, 3),
+	]);
+
+	const group = scan.groups[0];
+	assert.equal(group.keepId, 'used');
+	assert.equal(group.safeDeleteCount, 1);
+	assert.equal(group.wastedSafe, 10);
+	assert.deepEqual(group.items.map(item => item.id), ['used', 'trash', 'unused']);
+	assert.equal(group.items.find(item => item.id === 'trash')?.safeToDelete, false);
+	assert.match(group.items.find(item => item.id === 'trash')?.reason ?? '', /回收站/);
+	assert.equal(group.items.find(item => item.id === 'unused')?.safeToDelete, true);
+});
+
+test('keeps trash-only copies when nothing is actively referenced', () => {
+	const scan = groupDuplicates([
+		{ ...candidate('trash', 10, 'h', 0, 1), trashUsedBy: [{ id: 't1', title: 'trashed note' }] },
+		candidate('unused', 10, 'h', 0, 2),
+	]);
+	const group = scan.groups[0];
+	assert.equal(group.keepId, 'trash');
+	assert.equal(group.safeDeleteCount, 1);
 });
 
 test('ignores unverifiable hashes and reports them as skipped', () => {
@@ -90,4 +126,22 @@ test('reports real file sizes and null for missing files', async () => {
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
+});
+
+
+test('replaces resource links in note bodies', async () => {
+	const { replaceResourceLinks } = await import('../src/core/relink');
+	const oldId = 'a'.repeat(32);
+	const newId = 'b'.repeat(32);
+
+	const result = replaceResourceLinks(
+		`[x](:/${oldId}) and :/${oldId} and [y](joplin://${oldId})`,
+		oldId,
+		newId,
+	);
+
+	assert.equal(result.count, 3);
+	assert.equal(result.body.includes(oldId), false);
+	assert.equal(result.body.match(new RegExp(newId, 'g'))?.length, 3);
+	assert.deepEqual(replaceResourceLinks('no links', oldId, newId), { body: 'no links', count: 0 });
 });

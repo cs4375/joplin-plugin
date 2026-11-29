@@ -16,6 +16,21 @@
 
 关闭 `index.persist` 或删除 `plugin-data/<pluginId>/` 即可清除缓存，不影响笔记。
 
+## 本地数据（完整清单）
+
+以 profile 目录（Linux：`~/.config/joplin-desktop`）为根：
+
+- `plugins/<pluginId>.jpl`：安装包（Joplin 写入）
+- `cache/<pluginId>/`：解包后的运行时文件（Joplin 写入）
+- `tmp/plugin_<pluginId>.js`、`tmp/plugin_<pluginId>_theme_<n>.css`：运行时加载的 bundle / 主题 CSS（Joplin 写入）
+- `plugin-data/<pluginId>/index.v1.json`：索引缓存（标题、≤300 字符片段、标签/附件目录，不含正文全文）
+- `plugin-data/<pluginId>/notes-explorer.log`：诊断日志（id、数量、错误）
+- `database.sqlite` → `settings` 表 `plugin-<pluginId>.*`：3 个 UI 状态键
+- `settings.json` → `ui.layout`：面板位置（Joplin 的界面状态）
+- `log*.txt`、`internal/`：Joplin/Electron 自身的日志与缓存
+
+插件不发起网络请求；弹窗与重复扫描只在内存中工作。
+
 ## 报告安全问题
 
 请通过 GitHub 仓库的 **Security → Report a vulnerability**（GitHub Security Advisories）私下报告，

@@ -5,6 +5,7 @@ import { View, ViewContext, ViewMeta } from './registry';
 const EMPTY_STATE: BacklinksState = {
 	noteId: null,
 	noteTitle: '',
+	inTrash: false,
 	noteFolderPath: '',
 	backlinks: [],
 	backlinksTruncated: false,
@@ -246,6 +247,7 @@ export class BacklinksView implements View {
 
 		let message = '';
 		if (!state.noteId) message = '未选择笔记';
+		else if (state.inTrash) message = '该笔记在回收站，未参与链接索引（恢复后重新索引即可）';
 		else if (status?.state === 'indexing' && state.backlinks.length === 0 && state.outgoing.length === 0) {
 			message = `正在建立链接索引…（已处理 ${status.indexed} 篇）`;
 		} else if (status?.state === 'error') {

@@ -1,4 +1,4 @@
-import { DuplicateGroup, DuplicateScan } from '../shared/types';
+import { DuplicateGroup, DuplicateScan, ResourceRef } from '../shared/types';
 
 export interface DuplicateCandidate {
 	id: string;
@@ -7,12 +7,14 @@ export interface DuplicateCandidate {
 	usedCount: number;
 	updatedTime: number;
 	hash: string | null;
+	usedBy?: ResourceRef[];
+	trashUsedBy?: { id: string; title: string }[];
 }
 
 /**
  * Groups attachments by exact content hash.
  *
- * Only candidates with the same size are hashed by the caller, so a `null`
+ * Only candidates with the same real size are hashed by the caller, so a `null`
  * hash means "could not verify" (missing file / too large) and is skipped.
  */
 export function groupDuplicates(candidates: DuplicateCandidate[], scannedAt = Date.now()): DuplicateScan {
@@ -32,28 +34,57 @@ export function groupDuplicates(candidates: DuplicateCandidate[], scannedAt = Da
 
 	const groups: DuplicateGroup[] = [];
 
-	for (const [key, items] of buckets) {
-		if (items.length < 2) continue;
+	for (const [key, entries] of buckets) {
+		if (entries.length < 2) continue;
 
-		const size = items[0].size;
+		const size = entries[0].size;
+
+		const items = entries.map(entry => {
+			const usedBy = entry.usedBy ?? [];
+			const trashUsedBy = entry.trashUsedBy ?? [];
+			const safeToDelete = entry.usedCount === 0 && trashUsedBy.length === 0;
+
+			let reason = '未被任何笔记引用';
+			if (entry.usedCount > 0) reason = `仍被 ${new Set(usedBy.map(ref => ref.id)).size || entry.usedCount} 篇笔记引用`;
+			else if (trashUsedBy.length > 0) reason = `仅被 ${trashUsedBy.length} 篇回收站笔记引用`;
+
+			return {
+				id: entry.id,
+				title: entry.title,
+				size: entry.size,
+				usedCount: entry.usedCount,
+				unused: entry.usedCount === 0,
+				updatedTime: entry.updatedTime,
+				usedBy,
+				trashUsedBy,
+				safeToDelete,
+				reason,
+			};
+		}).sort((a, b) => {
+			// Referenced first, then trash-only, then unused; newest first within a class.
+			const rank = (item: { usedCount: number; trashUsedBy: unknown[] }): number => {
+				if (item.usedCount > 0) return 0;
+				if (item.trashUsedBy.length > 0) return 1;
+				return 2;
+			};
+			return rank(a) - rank(b) || b.updatedTime - a.updatedTime;
+		});
+
+		// Keep a copy that is still referenced if possible, otherwise the newest one.
+		const keep = items.find(item => item.usedCount > 0)
+			?? items.find(item => item.trashUsedBy.length > 0)
+			?? items[0];
+
+		const safeDeleteCount = items.filter(item => item.safeToDelete).length;
+
 		groups.push({
 			key,
 			size,
+			items,
 			wasted: size * (items.length - 1),
-			items: items
-				.slice()
-				.sort((a, b) => {
-					if ((a.usedCount > 0) !== (b.usedCount > 0)) return a.usedCount > 0 ? -1 : 1;
-					return b.updatedTime - a.updatedTime;
-				})
-				.map(item => ({
-					id: item.id,
-					title: item.title,
-					size: item.size,
-					usedCount: item.usedCount,
-					unused: item.usedCount === 0,
-					updatedTime: item.updatedTime,
-				})),
+			keepId: keep ? keep.id : null,
+			safeDeleteCount,
+			wastedSafe: size * safeDeleteCount,
 		});
 	}
 

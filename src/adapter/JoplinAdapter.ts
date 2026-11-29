@@ -8,6 +8,7 @@ export interface SelectedNote {
 	folderId: string;
 	encrypted: boolean;
 	updatedTime: number;
+	inTrash: boolean;
 }
 
 export interface NoteRecord {
@@ -63,6 +64,7 @@ export class JoplinAdapter {
 			folderId: typeof note.parent_id === 'string' ? note.parent_id : '',
 			encrypted: !!note.encryption_applied,
 			updatedTime: typeof note.updated_time === 'number' ? note.updated_time : 0,
+			inTrash: typeof note.deleted_time === 'number' && note.deleted_time > 0,
 		};
 	}
 
@@ -401,6 +403,56 @@ export class JoplinAdapter {
 		}
 
 		return output;
+	}
+
+	/** Notes currently in the trash, with bodies (used to protect attachments from wrong cleanup). */
+	async trashNotesWithBodies(): Promise<{ id: string; title: string; body: string }[]> {
+		const output: { id: string; title: string; body: string }[] = [];
+
+		for (let page = 1; page <= 100; page++) {
+			const result = await joplin.data.get(['notes'], {
+				page,
+				limit: 100,
+				include_deleted: '1',
+				fields: ['id', 'title', 'body', 'deleted_time'],
+			});
+			const items = Array.isArray(result?.items) ? result.items : [];
+			for (const item of items) {
+				if (typeof item?.id !== 'string') continue;
+				if (typeof item.deleted_time !== 'number' || item.deleted_time <= 0) continue;
+				output.push({
+					id: item.id,
+					title: typeof item.title === 'string' ? item.title : '',
+					body: typeof item.body === 'string' ? item.body : '',
+				});
+			}
+			const hasMore = typeof result?.has_more === 'boolean' ? result.has_more : items.length >= 100;
+			if (!hasMore) break;
+		}
+
+		return output;
+	}
+
+	async noteForEditing(noteId: string): Promise<{ id: string; body: string; locked: boolean; encrypted: boolean } | null> {
+		try {
+			const result = await joplin.data.get(['notes', noteId], {
+				fields: ['id', 'body', 'is_locked', 'encryption_applied', 'deleted_time'],
+			});
+			if (!result || typeof result.id !== 'string') return null;
+			if (typeof result.deleted_time === 'number' && result.deleted_time > 0) return null;
+			return {
+				id: result.id,
+				body: typeof result.body === 'string' ? result.body : '',
+				locked: !!result.is_locked,
+				encrypted: !!result.encryption_applied,
+			};
+		} catch {
+			return null;
+		}
+	}
+
+	async updateNoteBody(noteId: string, body: string): Promise<void> {
+		await joplin.data.put(['notes', noteId], null, { body });
 	}
 
 	async resourcePath(resourceId: string): Promise<string | null> {
