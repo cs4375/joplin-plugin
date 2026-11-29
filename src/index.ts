@@ -60,8 +60,8 @@ joplin.plugins.register({
 
 		const resetPlugin = async (mode: 'caches' | 'all'): Promise<boolean> => {
 			const message = mode === 'all'
-				? '恢复 Notes Explorer 的默认设置，并清除缓存与界面状态？\n不会影响任何笔记。'
-				: '清除链接索引缓存并重建？\n设置与界面状态会保留，不需要重启 Joplin。';
+				? '恢复 Notes Explorer 的默认设置，并清除缓存与界面状态？\n\n只影响插件自身（插件命名空间设置、插件数据目录、面板 UI），不会修改笔记/笔记本/标签/附件、Joplin 全局设置或界面布局。'
+				: '清除链接索引缓存并重建？\n\n只删除插件的 index.v1.json 并重建；设置与界面状态保留，不会修改任何笔记或 Joplin 全局设置，也不需要重启 Joplin。';
 			const verified = await adapter.confirm(message, mode === 'all' ? '重置全部' : '重置缓存');
 			if (!verified) return false;
 
