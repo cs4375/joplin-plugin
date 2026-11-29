@@ -281,7 +281,7 @@ rm -rf /tmp/ne-test
 - 完整步骤与检查清单：[docs/PUBLISHING.md](./docs/PUBLISHING.md)
 - CI：`.github/workflows/ci.yml`（版本一致性 + 类型检查 + 单测 + 构建 + 数据安全不变量检查）
 - 自动 Release：推送 `v*` 标签触发 `.github/workflows/release.yml`
-  （版本校验 → 测试 → 构建 → 创建 GitHub Release 附件 → 可选 npm 发布）
+  （版本校验 → 测试 → 构建 → 创建 GitHub Release 并上传 `.jpl` / `.json`；**不发布到 npm**）
   ```bash
   git tag v0.6.0 && git push origin v0.6.0
   ```

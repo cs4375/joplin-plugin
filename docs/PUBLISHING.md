@@ -78,21 +78,18 @@ rm -rf /tmp/ne-test
 
 注意：`--profile` 必须指向临时目录；不要在默认 profile 上做自动化测试。
 
-## 5. 发布到 npm
+## 5. 分发方式（本项目不发布 npm）
 
-Joplin 插件通过 npm 分发（包名必须以 `joplin-plugin-` 开头）：
+本项目的分发方式是 **GitHub Release 附件**，不执行 `npm publish`：
 
-```bash
-npm publish
-```
+- 推送 `v*` 标签 → `.github/workflows/release.yml` 自动创建 Release 并上传 `.jpl` / `.json`；
+- 用户从 Release 页面下载 `.jpl`，在 Joplin 中「从文件安装」即可。
 
-`package.json` 已配置：
+> 如果你想上架 Joplin 官方插件列表，官方流程要求 npm 分发（包名以 `joplin-plugin-` 开头）。
+> `package.json` 目前保留了相应字段（`name`、`keywords`、`files`），将来可直接 `npm publish` 启用，
+> 无需改动代码。当前工作流**不会**执行 npm 发布。
 
-- `name: joplin-plugin-notes-explorer`（可改，但必须保留 `joplin-plugin-` 前缀）
-- `keywords` 包含 `joplin-plugin`
-- `files: ["publish"]`（只发布 `.jpl` 与 `.json`）
-
-## 5.1 自动发布（GitHub Actions）
+## 5.1 自动发布（GitHub Actions，仅 GitHub Release）
 
 推送 `v*` 标签即可自动发布（`.github/workflows/release.yml`）：
 
@@ -106,22 +103,16 @@ git push origin v0.6.0
 1. 校验 `tag` / `src/manifest.json` / `package.json` / `src/index.ts` 版本一致；
 2. 运行 typecheck 与单测；
 3. 构建 `publish/`；
-4. 创建 GitHub Release，并上传 `<pluginId>.jpl` 与 `<pluginId>.json`；
-5. 若配置了 `NPM_TOKEN` secret，则同时 `npm publish --access public --provenance`。
+4. 创建 GitHub Release，上传 `<pluginId>.jpl` 与 `<pluginId>.json`（**不发布到 npm**）。
 
-**可选 secret**：仓库 Settings → Secrets and variables → Actions → New repository secret
+也可以手动重跑：**Actions → Release → Run workflow**，输入已有 tag（如 `v0.6.0`），
+会更新对应 Release 的附件。
 
-| 名称 | 用途 | 权限 |
-|---|---|---|
-| `NPM_TOKEN` | 自动发布到 npm | npm Automation token（或 Granular token: Read and write packages） |
+## 6. 关于 Joplin 官方插件列表（本项目不做）
 
-未配置时只创建 GitHub Release，不影响流程。
-
-## 6. 提交到 Joplin 官方插件仓库
-
-1. 在 `laurent22/joplin` 的 `packages/default-plugins` 之外，向 [joplin/plugins](https://github.com/joplin/plugins) 提交 PR；
-2. 等待自动脚本抓取 npm 上的新版本（要求同上：包名、关键词、`publish/` 内有 `.jpl` 与 `.json`）；
-3. 首次收录后，后续发布只需 `npm publish` 新版本。
+Joplin 官方列表通过 npm 自动抓取；本项目不发布 npm，因此不上架官方列表。
+如果将来需要上架：执行 `npm publish` 后向 [joplin/plugins](https://github.com/joplin/plugins) 提交 PR，
+并按官方要求维护版本（`package.json` 已保留所需字段）。
 
 ## 7. 发布检查清单
 
@@ -129,5 +120,6 @@ git push origin v0.6.0
 - [ ] 三处版本号一致，`CHANGELOG.md` 已更新
 - [ ] `npm run typecheck` 与 `npm test` 通过
 - [ ] `npm run dist` 生成的 `.jpl` 在隔离 profile 中可加载（六个 Tab 正常）
+- [ ] Release 附件包含 `.jpl` 与 `.json`，且未执行 npm 发布
 - [ ] 数据安全文档与「自动删除策略」与代码一致（新增写入必须更新文档）
 - [ ] `main` 已开启分支保护（见 [BRANCH_PROTECTION.md](./BRANCH_PROTECTION.md)），后续变更走 PR

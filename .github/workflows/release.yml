@@ -4,29 +4,37 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（例如 v0.6.0）'
+        required: true
+        type: string
 
 permissions:
   contents: write
-  id-token: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-          registry-url: https://registry.npmjs.org
 
       - run: npm ci
 
       - name: Verify version matches tag
-        run: node scripts/check-version.mjs "${GITHUB_REF_NAME}"
+        run: node scripts/check-version.mjs "${{ inputs.tag || github.ref_name }}"
 
       - run: npm run typecheck
       - run: npm test
@@ -35,11 +43,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           files: |
             publish/*.jpl
             publish/*.json
-
-      - name: Publish to npm (skipped without NPM_TOKEN)
-        if: ${{ env.NODE_AUTH_TOKEN != '' }}
-        run: npm publish --access public --provenance
