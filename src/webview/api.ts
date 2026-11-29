@@ -10,12 +10,59 @@ declare const webviewApi: WebviewBridge;
 const PROTOCOL_VERSION = 1;
 let requestCounter = 0;
 
+type EventHandler = (topic: string, payload: unknown) => void;
+type RawHandler = (content: unknown) => void;
+
+const eventHandlers: EventHandler[] = [];
+const rawHandlers: RawHandler[] = [];
+let dispatcherInstalled = false;
+
 interface RpcEnvelope {
 	v?: number;
 	id?: string;
 	ok?: boolean;
 	result?: unknown;
 	error?: { code?: string; message?: string };
+}
+
+/** Joplin wraps plugin -> webview payloads as `{ message: <content> }`. */
+function unwrap(rawMessage: unknown): unknown {
+	const envelope = rawMessage as { message?: unknown } | null;
+	return envelope && typeof envelope === 'object' && 'message' in envelope
+		? envelope.message
+		: envelope;
+}
+
+/**
+ * Installs the single message listener Joplin allows. It fans out to raw
+ * subscribers (used by the popout bridge) and to event subscribers (Shell).
+ */
+function ensureDispatcher(): void {
+	if (dispatcherInstalled) return;
+	dispatcherInstalled = true;
+
+	webviewApi.onMessage(rawMessage => {
+		const content = unwrap(rawMessage);
+
+		for (const handler of rawHandlers) {
+			try {
+				handler(content);
+			} catch (error) {
+				console.warn('[NotesExplorer] raw message handler failed', error);
+			}
+		}
+
+		const event = content as { v?: number; type?: string; topic?: string; payload?: unknown } | null;
+		if (!event || event.v !== PROTOCOL_VERSION || event.type !== 'event' || typeof event.topic !== 'string') return;
+
+		for (const handler of eventHandlers) {
+			try {
+				handler(event.topic, event.payload);
+			} catch (error) {
+				console.warn('[NotesExplorer] event handler failed', error);
+			}
+		}
+	});
 }
 
 /** Sends a request to the plugin main thread and unwraps the response. */
@@ -34,27 +81,21 @@ export async function request<T>(method: string, params: Record<string, unknown>
 	return response.result as T;
 }
 
-export type EventHandler = (topic: string, payload: unknown) => void;
+/** Raw passthrough used by the popout bridge. */
+export function rawPostMessage(message: unknown): Promise<unknown> {
+	return webviewApi.postMessage(message);
+}
 
-/**
- * Subscribes to events pushed by the plugin main thread.
- *
- * Joplin wraps plugin -> webview payloads as `{ message: <content> }` before
- * handing them to `webviewApi.onMessage`, so the envelope must be unwrapped
- * first (otherwise every event looks invalid and is silently dropped).
- */
+/** Subscribes to events pushed by the plugin main thread. */
 export function onEvent(handler: EventHandler): void {
-	webviewApi.onMessage(rawMessage => {
-		const envelope = rawMessage as { message?: unknown } | null;
-		const content = envelope && typeof envelope === 'object' && 'message' in envelope
-			? envelope.message
-			: envelope;
+	ensureDispatcher();
+	eventHandlers.push(handler);
+}
 
-		const event = content as { v?: number; type?: string; topic?: string; payload?: unknown } | null;
-		if (!event || event.v !== PROTOCOL_VERSION || event.type !== 'event' || typeof event.topic !== 'string') return;
-
-		handler(event.topic, event.payload);
-	});
+/** Subscribes to the raw (already unwrapped) plugin messages. */
+export function onRawMessage(handler: RawHandler): void {
+	ensureDispatcher();
+	rawHandlers.push(handler);
 }
 
 export function boot(): Promise<BootPayload> {

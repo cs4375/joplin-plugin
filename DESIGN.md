@@ -475,7 +475,17 @@ type TreeNode =
 - 「清理未引用」批量删除（确认）；单个删除（确认）；删除后触发链接索引重建
 - 底部说明 Joplin 的自动清理策略（默认 90 天 / 每 4 小时）
 
-### 5.10 后续可扩展功能（不在上述里程碑范围）
+### 5.10 独立窗口（v0.7.0）
+
+- 面板 Tab 栏右侧 **⧉**：`window.open` 创建真正的独立窗口（可放到第二块屏幕）
+- 弹窗复用**同一份 webview bundle**：先注入 `webviewApi` shim，再加载
+  `joplin-content://plugin-webview/.../webview/index.js`（**不能**复制 Joplin 的
+  `UserWebviewIndex.js`，否则会覆盖 shim 并导致消息发到 `parent`）
+- shim 把请求/事件经 `window.opener.postMessage` 转发给面板；面板侧 `installPopoutBridge()`
+  用真实 `webviewApi` 转发并回传响应，因此弹窗拥有完整 RPC/事件能力（跳转、管理、图谱均可用）
+- 关闭面板 webview 会断开桥接；重新打开面板后弹窗可继续重连（弹窗保留，需手动刷新/重开）
+
+### 5.11 后续可扩展功能（不在上述里程碑范围）
 
 - 标签浏览器与标签反链（复用 `TreeList`）
 - 孤立笔记 / 断链报告
@@ -748,7 +758,7 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
     标签通过 `GET /tags` + `GET /tags/:id/notes` 建立关联（按标签遍历，避免按笔记 N+1）；
     附件通过 `GET /resources` 建立目录，正文里的 `:/<resourceId>` 即视为附件边。
     边保留真实方向（用于箭头），布局按无向处理；局部图可按 双向/出链/入链 过滤。
-15. **数据只读性在 M0–M5 中始终保持**：所有读取走 `joplin.data.get` / `joplin.workspace`；
+15. **数据只读性在 M0–M6 中始终保持**：所有读取走 `joplin.data.get` / `joplin.workspace`；
     写入仅限插件数据目录与插件命名空间设置。新增功能必须先通过 §8.1 的核查命令。
 16. 回收站/历史与附件管理器（M6）：
     - 回收站用 `GET /notes?include_deleted=1` 列出，按 `trash.ttlDays` 计算**精确到期时间**；
@@ -759,8 +769,10 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
       可能与 Joplin 的 `note_resources` 有短暂偏差，所以删除前有确认框与提示。
     - **超期的回收站条目通常在 Joplin 启动时就被删除**，因此「已过期」状态很少能被看到；
       这是 Joplin 的行为，UI 已明确说明。
-17. 已实现文件：`src/index.ts`、`src/adapter/`、
+17. **独立窗口**没有官方 API 支持：`views.dialogs` 是应用内模态层（且不支持 RPC），因此改用
+    `window.open` + 同源 `postMessage` 桥接面板的 `webviewApi`。实现要点见 §5.10。
+18. 已实现文件：`src/index.ts`、`src/adapter/`、
    `src/core/{slug,OutlineBuilder,markdownScan,LinkParser,LinkIndex,LinkIndexer,NotebookTree,MentionMatcher,MentionScanner,GraphBuilder,snippet,retention,resourceSummary}.ts`、
    `src/features/{Feature,registry,TocFeature,BacklinksFeature,NotebookTreeFeature,GraphFeature,TrashFeature,ResourcesFeature}.ts`、
    `src/persistence/IndexStore.ts`、`src/panel/{PanelManager,protocol}.ts`、
-   `src/webview/**`、`test/{outline,linkParser,linkIndex,notebookTree,mentions,graph,retention,resources}.test.ts`（75 个用例）。
+   `src/webview/**`（含 `popout.ts`）、`test/{outline,linkParser,linkIndex,notebookTree,mentions,graph,retention,resources}.test.ts`（75 个用例）。

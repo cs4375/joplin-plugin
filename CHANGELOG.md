@@ -12,6 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) and
 - 「清理重复」：每组保留一个，只删除未被引用的重复副本（需确认）
 - 每个附件显示**自动清理时间**：已引用不会清理；未引用显示最早可能清理日期与剩余天数
 - 重复筛选与「重复 ×N」标记
+- **独立窗口**：面板右上角 ⧉ 把 Explorer 弹出为独立窗口，与面板共享状态和事件
 
 ### Changed
 
