@@ -105,3 +105,4 @@ npm publish
 - [ ] `npm run typecheck` 与 `npm test` 通过
 - [ ] `npm run dist` 生成的 `.jpl` 在隔离 profile 中可加载（六个 Tab 正常）
 - [ ] 数据安全文档与「自动删除策略」与代码一致（新增写入必须更新文档）
+- [ ] `main` 已开启分支保护（见 [BRANCH_PROTECTION.md](./BRANCH_PROTECTION.md)），后续变更走 PR

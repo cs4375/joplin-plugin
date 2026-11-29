@@ -280,6 +280,7 @@ rm -rf /tmp/ne-test
 - 设置插件身份：`node scripts/set-identity.mjs --user <your-github-user>`
 - 完整步骤与检查清单：[docs/PUBLISHING.md](./docs/PUBLISHING.md)
 - CI：`.github/workflows/ci.yml`（类型检查 + 单测 + 构建 + 数据安全不变量检查）
+- 主分支保护（必须 PR）：见 [docs/BRANCH_PROTECTION.md](./docs/BRANCH_PROTECTION.md)
 
 ## 许可
 
