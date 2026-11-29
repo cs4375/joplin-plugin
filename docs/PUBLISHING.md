@@ -89,25 +89,26 @@ rm -rf /tmp/ne-test
 > `package.json` 目前保留了相应字段（`name`、`keywords`、`files`），将来可直接 `npm publish` 启用，
 > 无需改动代码。当前工作流**不会**执行 npm 发布。
 
-## 5.1 自动发布（GitHub Actions，仅 GitHub Release）
+## 5.1 自动发布（合并到 main 即发布）
 
-推送 `v*` 标签即可自动发布（`.github/workflows/release.yml`）：
+**不需要手动打 tag**。PR 合并到 `main` 后，`.github/workflows/auto-release.yml` 自动运行：
 
-```bash
-git tag v0.6.0
-git push origin v0.6.0
-```
+1. 读取 `src/manifest.json` 的版本（例如 `0.7.0`）；
+2. 检查远端是否已有 `v0.7.0` 标签：
+   - **没有** → 校验版本一致性 → typecheck → 单测 → 构建 → 创建 GitHub Release，
+     并由 Release 步骤**自动创建标签** `v0.7.0`；
+   - **已有** → 直接跳过（幂等）。
+3. 附件固定为 `notes-explorer.jpl` / `notes-explorer.json`（内部插件 id 不变），**不发 npm**。
 
-工作流会：
+因此发布新版本只需要：**改三处版本号 + 合并 PR**。
 
-1. 校验 `tag` / `src/manifest.json` / `package.json` / `src/index.ts` 版本一致；
-2. 运行 typecheck 与单测；
-3. 构建 `publish/`；
-4. 创建 GitHub Release，上传短文件名 `notes-explorer.jpl` 与 `notes-explorer.json`
-   （内部 manifest 的插件 id 仍是 `io.github.cs4375.notes-explorer`，文件名不影响安装/升级；**不发布到 npm**）。
+仍然保留两种手动方式（用于补发/重发）：
 
-也可以手动重跑：**Actions → Release → Run workflow**，输入已有 tag（如 `v0.6.0`），
-会更新对应 Release 的附件。
+- 推送 `v*` 标签 → 触发 `.github/workflows/release.yml`；
+- **Actions → Release → Run workflow**，输入已有 tag 覆盖 Release 附件。
+
+> 注意：`auto-release` 在 push 事件中用 `GITHUB_TOKEN` 创建 tag，GitHub 不会因此再次触发
+> `release.yml`，所以不会重复发布。
 
 ## 6. 关于 Joplin 官方插件列表（本项目不做）
 
