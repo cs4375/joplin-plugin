@@ -4,11 +4,18 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.3] - 2026-11-29
+
+### Added
+
+- 回收站默认排序改为「最快删除优先」（到期时间 ↑）；另支持最晚删除、最近/最早删除、标题
+- 回收站 / 历史分组可折叠并持久化（`ui.trash.collapsed`）
+- 重复分组整段与单个分组可折叠
+
 ## [0.7.2] - 2026-11-29
 
 ### Added
 
-- 回收站排序：删除时间 ↓/↑、到期时间 ↑/↓、标题 A→Z；历史排序：版本时间 ↓/↑
 - 附件页显示回收站笔记的永久删除时间，以及附件在笔记删除后的最早清理时间
 
 ## [0.7.1] - 2026-11-29

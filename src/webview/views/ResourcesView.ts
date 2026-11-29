@@ -36,6 +36,8 @@ export class ResourcesView implements View {
 	private search = '';
 	private filter: Filter = 'all';
 	private scanning = false;
+	private sectionCollapsed = new Set<string>();
+	private collapsedGroups = new Set<string>();
 
 	attach(container: HTMLElement, ctx: ViewContext): void {
 		this.ctx = ctx;
@@ -283,8 +285,16 @@ export class ResourcesView implements View {
 			)),
 		));
 
+		const collapsed = this.sectionCollapsed.has('relink');
+
 		return h('section', { class: 'ne-section ne-relink-section' },
-			h('div', { class: 'ne-section-header ne-section-header-static' },
+			h('button', {
+				class: 'ne-section-header',
+				type: 'button',
+				'aria-expanded': String(!collapsed),
+				onClick: () => this.toggleSection('relink'),
+			},
+				h('span', { class: 'ne-chevron', text: collapsed ? '▸' : '▾', 'aria-hidden': 'true' }),
 				h('span', { class: 'ne-section-title', text: '合并引用报告' }),
 				h('span', {
 					class: `ne-badge${report.deleted ? '' : ' ne-badge-keep'}`,
@@ -292,7 +302,7 @@ export class ResourcesView implements View {
 				}),
 				report.failedNotes > 0 ? h('span', { class: 'ne-badge ne-badge-danger', text: `${report.failedNotes} 篇失败` }) : null,
 			),
-			h('div', { class: 'ne-section-body' },
+			h('div', { class: `ne-section-body${collapsed ? ' ne-hidden' : ''}` },
 				h('div', { class: 'ne-row-meta-row ne-relink-summary' },
 					h('span', { class: 'ne-row-meta', text: `「${report.deleteTitle}」→「${report.keepTitle}」 · ${report.relinkedNotes} 篇笔记 / ${report.totalLinks} 处引用` }),
 				),
@@ -308,25 +318,53 @@ export class ResourcesView implements View {
 		const rows = scan.groups.map(group => this.renderDuplicateGroup(group));
 		const safeWasted = scan.groups.reduce((sum, group) => sum + group.wastedSafe, 0);
 
+		const collapsed = this.sectionCollapsed.has('duplicates');
+
 		return h('section', { class: 'ne-section ne-dup-section' },
-			h('div', { class: 'ne-section-header ne-section-header-static' },
+			h('button', {
+				class: 'ne-section-header',
+				type: 'button',
+				'aria-expanded': String(!collapsed),
+				onClick: () => this.toggleSection('duplicates'),
+			},
+				h('span', { class: 'ne-chevron', text: collapsed ? '▸' : '▾', 'aria-hidden': 'true' }),
 				h('span', { class: 'ne-section-title', text: '重复分组' }),
 				h('span', { class: 'ne-count', text: `${scan.groupCount} 组` }),
 				h('span', { class: 'ne-badge', text: `可安全释放 ${formatBytes(safeWasted)}` }),
 			),
-			h('div', { class: 'ne-section-body' }, ...rows),
+			h('div', { class: `ne-section-body${collapsed ? ' ne-hidden' : ''}` }, ...rows),
 		);
+	}
+
+	private toggleSection(key: string): void {
+		if (this.sectionCollapsed.has(key)) this.sectionCollapsed.delete(key);
+		else this.sectionCollapsed.add(key);
+		this.render();
+	}
+
+	private toggleGroup(key: string): void {
+		if (this.collapsedGroups.has(key)) this.collapsedGroups.delete(key);
+		else this.collapsedGroups.add(key);
+		this.render();
 	}
 
 	private renderDuplicateGroup(group: DuplicateGroup): HTMLElement {
 		const copies = group.items.map(item => this.renderDuplicateCopy(group, item));
 
+		const collapsed = this.collapsedGroups.has(group.key);
+
 		return h('div', { class: 'ne-dup-group' },
-			h('div', { class: 'ne-dup-head' },
+			h('button', {
+				class: 'ne-dup-head',
+				type: 'button',
+				'aria-expanded': String(!collapsed),
+				onClick: () => this.toggleGroup(group.key),
+			},
+				h('span', { class: 'ne-chevron', text: collapsed ? '▸' : '▾', 'aria-hidden': 'true' }),
 				h('span', { class: 'ne-dup-size', text: formatBytes(group.size) }),
 				h('span', { class: 'ne-row-meta', text: `${group.items.length} 个副本 · 可安全删除 ${group.safeDeleteCount} 个` }),
 			),
-			...copies,
+			h('div', { class: `ne-dup-copies${collapsed ? ' ne-hidden' : ''}` }, ...copies),
 		);
 	}
 

@@ -755,3 +755,27 @@ body {
 	color: var(--joplin-color-correct, #2e7d32);
 	overflow-wrap: anywhere;
 }
+
+.ne-dup-head {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	text-align: left;
+	padding: 2px 0;
+	cursor: pointer;
+}
+
+.ne-dup-head:hover {
+	background: var(--ne-hover);
+}
+
+.ne-dup-head:focus-visible {
+	outline: 2px solid var(--ne-accent);
+	outline-offset: -2px;
+}

@@ -12,7 +12,7 @@
 |---|---|
 | `plugin-data/<pluginId>/index.v1.json` | 链接索引缓存（笔记 id/标题、上下文字符串片段、标签/附件目录） |
 | `plugin-data/<pluginId>/notes-explorer.log` | 诊断日志（id、数量、错误信息） |
-| `plugin-<pluginId>.*` | 3 个 UI 状态设置（上次 Tab、大纲折叠、目录树展开） |
+| `plugin-<pluginId>.*` | 4 个 UI 状态设置（上次 Tab、大纲折叠、目录树展开、回收站/历史折叠） |
 
 关闭 `index.persist` 或删除 `plugin-data/<pluginId>/` 即可清除缓存，不影响笔记。
 
@@ -25,7 +25,8 @@
 - `tmp/plugin_<pluginId>.js`、`tmp/plugin_<pluginId>_theme_<n>.css`：运行时加载的 bundle / 主题 CSS（Joplin 写入）
 - `plugin-data/<pluginId>/index.v1.json`：索引缓存（标题、≤300 字符片段、标签/附件目录，不含正文全文）
 - `plugin-data/<pluginId>/notes-explorer.log`：诊断日志（id、数量、错误）
-- `database.sqlite` → `settings` 表 `plugin-<pluginId>.*`：3 个 UI 状态键
+- `database.sqlite` → `settings` 表 `plugin-<pluginId>.*`：4 个 UI 状态键
+  （`ui.activeFeature`、`ui.toc.collapsed`、`ui.tree.expanded`、`ui.trash.collapsed`）
 - `settings.json` → `ui.layout`：面板位置（Joplin 的界面状态）
 - `log*.txt`、`internal/`：Joplin/Electron 自身的日志与缓存
 

@@ -21,7 +21,7 @@ const SHELL_HTML = `
 const MAX_QUEUED_EVENTS = 100;
 
 /** Keys the webview is allowed to persist through `ui.saveState`. */
-const WRITABLE_UI_KEYS = new Set(['ui.activeFeature', 'ui.toc.collapsed', 'ui.tree.expanded']);
+const WRITABLE_UI_KEYS = new Set(['ui.activeFeature', 'ui.toc.collapsed', 'ui.tree.expanded', 'ui.trash.collapsed']);
 
 export interface PanelDependencies {
 	dispatch(method: string, params: Record<string, unknown>): Promise<unknown>;
