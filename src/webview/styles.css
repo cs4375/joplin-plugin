@@ -699,6 +699,66 @@ body {
 	text-decoration: underline;
 }
 
+/* Global note history */
+
+.ne-history-group {
+	border-top: 1px solid var(--ne-divider);
+}
+
+.ne-history-group:first-child {
+	border-top: 0;
+}
+
+.ne-history-group-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 10px 4px 8px;
+}
+
+.ne-history-group-header:hover {
+	background: var(--ne-hover);
+}
+
+.ne-history-group-toggle {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	font-size: 0.9em;
+	padding: 0;
+	cursor: pointer;
+	text-align: left;
+}
+
+.ne-history-group-toggle:focus-visible {
+	outline: 2px solid var(--ne-accent);
+	outline-offset: 2px;
+}
+
+.ne-history-group-title {
+	font-weight: 500;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ne-history-group-body {
+	padding-bottom: 4px;
+}
+
+.ne-history-group-body .ne-row-block {
+	padding-left: 24px;
+	border-left: 2px solid var(--ne-divider);
+	margin-left: 12px;
+	width: auto;
+}
+
 .ne-preview-wrap {
 	margin-top: 4px;
 	width: 100%;
