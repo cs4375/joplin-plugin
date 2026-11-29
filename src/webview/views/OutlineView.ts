@@ -109,6 +109,13 @@ export class OutlineView implements View {
 		this.listEl.addEventListener('keydown', event => this.onKeyDown(event));
 	}
 
+	destroy(): void {
+		if (this.pollTimer !== null) window.clearTimeout(this.pollTimer);
+		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+		this.pollTimer = null;
+		this.saveTimer = null;
+	}
+
 	update(state: unknown, meta: ViewMeta): void {
 		this.state = (state as OutlineState) ?? EMPTY_STATE;
 		this.meta = meta;

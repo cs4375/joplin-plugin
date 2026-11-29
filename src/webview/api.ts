@@ -86,10 +86,14 @@ export function rawPostMessage(message: unknown): Promise<unknown> {
 	return webviewApi.postMessage(message);
 }
 
-/** Subscribes to events pushed by the plugin main thread. */
-export function onEvent(handler: EventHandler): void {
+/** Subscribes to events pushed by the plugin main thread. Returns an unsubscribe function. */
+export function onEvent(handler: EventHandler): () => void {
 	ensureDispatcher();
 	eventHandlers.push(handler);
+	return () => {
+		const index = eventHandlers.indexOf(handler);
+		if (index >= 0) eventHandlers.splice(index, 1);
+	};
 }
 
 /** Subscribes to the raw (already unwrapped) plugin messages. */

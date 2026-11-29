@@ -23,11 +23,14 @@ const MAX_QUEUED_EVENTS = 100;
 /** Keys the webview is allowed to persist through `ui.saveState`. */
 const WRITABLE_UI_KEYS = new Set(['ui.activeFeature', 'ui.toc.collapsed', 'ui.tree.expanded', 'ui.trash.collapsed']);
 
+export type ResetMode = 'caches' | 'all';
+
 export interface PanelDependencies {
 	dispatch(method: string, params: Record<string, unknown>): Promise<unknown>;
 	onBoot(): Promise<BootPayload>;
 	saveUiState(key: string, value: unknown): Promise<void>;
 	getSettings(): Promise<unknown>;
+	reset(mode: ResetMode): Promise<boolean>;
 }
 
 export class PanelManager {
@@ -62,6 +65,11 @@ export class PanelManager {
 
 	async toggle(): Promise<void> {
 		await this.show(!(await this.visible()));
+	}
+
+	/** Reloads the panel webview so it boots from the plugin state again. */
+	reloadWebview(): void {
+		this.broadcast('ui:reload', {});
 	}
 
 	broadcast(topic: string, payload: unknown): void {
@@ -130,6 +138,11 @@ export class PanelManager {
 
 			if (method === 'settings.get') {
 				return makeResponse(id, await this.deps.getSettings());
+			}
+
+			if (method === 'app.reset') {
+				const mode = params.mode === 'all' ? 'all' : 'caches';
+				return makeResponse(id, { reset: await this.deps.reset(mode) });
 			}
 
 			return makeResponse(id, await this.deps.dispatch(method, params));

@@ -521,7 +521,20 @@ type TreeNode =
   用真实 `webviewApi` 转发并回传响应，因此弹窗拥有完整 RPC/事件能力（跳转、管理、图谱均可用）
 - 关闭面板 webview 会断开桥接；重新打开面板后弹窗可继续重连（弹窗保留，需手动刷新/重开）
 
-### 5.11 后续可扩展功能（不在上述里程碑范围）
+### 5.11 快速重置（v0.7.3）
+
+- 命令：`explorer.resetCaches` / `explorer.resetAll`（Tools 子菜单）
+- 实现：
+  1. 确认框
+  2. `registry.dispose()`（清定时器/特性实例）
+  3. `IndexStore.clear()` 删除索引缓存
+  4. `all` 模式额外 `resetPluginSettings()` + `resetUiState()`
+  5. 重新构造 FeatureRegistry 并 `start()`（后台重建索引）
+  6. 广播 `ui:reload` → Shell **就地重启**（销毁视图、重新 boot）
+- 注意：不能用 `window.location.reload()`：Joplin 动态注入的脚本不会重新注入，面板会变空白；
+  必须在同一 JS 上下文里重建 Shell（`onEvent` 返回取消订阅函数，重启前解绑）
+
+### 5.12 后续可扩展功能（不在上述里程碑范围）
 
 - 标签浏览器与标签反链（复用 `TreeList`）
 - 孤立笔记 / 断链报告

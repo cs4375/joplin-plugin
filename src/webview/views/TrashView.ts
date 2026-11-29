@@ -94,6 +94,11 @@ export class TrashView implements View {
 		});
 	}
 
+	destroy(): void {
+		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+		this.saveTimer = null;
+	}
+
 	update(state: unknown, meta: ViewMeta): void {
 		this.state = (state as TrashState) ?? EMPTY_STATE;
 		this.meta = meta;

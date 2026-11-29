@@ -209,6 +209,11 @@ export class GraphView implements View {
 		return h('input', { type: 'checkbox', checked }) as HTMLInputElement;
 	}
 
+	destroy(): void {
+		if (this.animHandle !== null) window.cancelAnimationFrame(this.animHandle);
+		this.animHandle = null;
+	}
+
 	update(state: unknown, meta: ViewMeta): void {
 		this.meta = meta;
 		const graph = state as GraphState | null;
