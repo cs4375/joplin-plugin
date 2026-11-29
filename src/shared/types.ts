@@ -233,13 +233,26 @@ export interface RevisionInfo {
 	expiresAt: number;
 }
 
+export interface RevisionRecord {
+	id: string;
+	noteId: string;
+	updatedTime: number;
+}
+
+export interface RevisionGroup {
+	noteId: string;
+	noteTitle: string;
+	noteDeleted: boolean;
+	folderTitle: string;
+	/** Newest revision first; index 0 is the `reverseIndex` used by Joplin. */
+	revisions: RevisionInfo[];
+}
+
 export interface TrashState {
 	notes: TrashNote[];
 	folders: TrashFolder[];
 	policy: TrashPolicy;
-	revisionsNoteId: string | null;
-	revisionsNoteTitle: string;
-	revisions: RevisionInfo[];
+	history: RevisionGroup[];
 }
 
 export interface ResourceRef {

@@ -1,10 +1,13 @@
-import { JoplinAdapter } from '../adapter/JoplinAdapter';
+import { JoplinAdapter, FolderRecord, NoteRecord } from '../adapter/JoplinAdapter';
 import { folderPath, folderSubtreeIds } from '../core/NotebookTree';
-import { DAY_MS, daysLeft, isExpired, purgeTime } from '../core/retention';
+import { groupRevisionsByNote } from '../core/revisionHistory';
+import { daysLeft, isExpired, purgeTime } from '../core/retention';
 import { Feature, FeatureContext, RpcHandler } from './Feature';
 import { Logger } from '../logger';
 import { BacklinksFeature } from './BacklinksFeature';
-import { RevisionInfo, TrashFolder, TrashNote, TrashPolicy, TrashState } from '../shared/types';
+import { RevisionGroup, RevisionRecord, TrashFolder, TrashNote, TrashPolicy, TrashState } from '../shared/types';
+
+const HISTORY_CACHE_TTL = 30_000;
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
 	const parsed = typeof value === 'number' ? value : Number(value);
@@ -32,6 +35,7 @@ export class TrashFeature implements Feature {
 	readonly stateMethod = 'trash.get';
 
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+	private historySource: { revisions: RevisionRecord[]; notes: NoteRecord[]; at: number } | null = null;
 
 	constructor(
 		private adapter: JoplinAdapter,
@@ -55,6 +59,7 @@ export class TrashFeature implements Feature {
 			await ctx.adapter.restoreNote(noteId);
 			this.logger.info(`restored note ${noteId}`);
 			this.backlinks.scheduleRebuild(ctx);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { restored: true };
 		},
@@ -87,6 +92,7 @@ export class TrashFeature implements Feature {
 
 			this.logger.info(`restored folder ${folderId} (${subtree.length} notebooks)`);
 			this.backlinks.scheduleRebuild(ctx);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { restored: true };
 		},
@@ -99,6 +105,7 @@ export class TrashFeature implements Feature {
 
 			await ctx.adapter.deleteNotePermanently(noteId);
 			this.logger.info(`permanently deleted note ${noteId}`);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { deleted: true };
 		},
@@ -111,6 +118,7 @@ export class TrashFeature implements Feature {
 
 			await ctx.adapter.deleteFolderPermanently(folderId);
 			this.logger.info(`permanently deleted folder ${folderId}`);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { deleted: true };
 		},
@@ -131,35 +139,42 @@ export class TrashFeature implements Feature {
 			if (!ok) return { emptied: false };
 
 			await ctx.adapter.emptyTrash();
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { emptied: true };
 		},
 		'trash.restoreRevision': async (params, ctx) => {
 			const noteId = requireString(params.noteId, 'noteId');
+			const noteTitle = typeof params.noteTitle === 'string' ? params.noteTitle : '';
 			const reverseIndex = typeof params.reverseIndex === 'number' ? Math.max(0, Math.floor(params.reverseIndex)) : 0;
-			const ok = await ctx.adapter.confirm('用这个历史版本覆盖当前笔记？当前内容会先保存为新的历史版本。', '恢复此版本');
+			const ok = await ctx.adapter.confirm(`用笔记「${noteTitle || noteId}」的这个历史版本覆盖当前内容？当前内容会先保存为新的历史版本。`, '恢复此版本');
 			if (!ok) return { restored: false };
 
 			await ctx.adapter.restoreRevision(noteId, reverseIndex);
 			this.logger.info(`restored revision #${reverseIndex} of note ${noteId}`);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { restored: true };
 		},
 		'trash.deleteRevision': async (params, ctx) => {
 			const revisionId = requireString(params.revisionId, 'revisionId');
-			const ok = await ctx.adapter.confirm('删除这个历史版本？此操作不可恢复。', '删除');
+			const noteTitle = typeof params.noteTitle === 'string' ? params.noteTitle : '';
+			const ok = await ctx.adapter.confirm(`删除笔记「${noteTitle || '该笔记'}」的这个历史版本？此操作不可恢复。`, '删除');
 			if (!ok) return { deleted: false };
 
 			await ctx.adapter.deleteRevision(revisionId);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { deleted: true };
 		},
 		'trash.deleteHistory': async (params, ctx) => {
 			const noteId = requireString(params.noteId, 'noteId');
-			const ok = await ctx.adapter.confirm('删除当前笔记的全部历史版本？此操作不可恢复。', '删除全部历史');
+			const noteTitle = typeof params.noteTitle === 'string' ? params.noteTitle : '';
+			const ok = await ctx.adapter.confirm(`删除笔记「${noteTitle || noteId}」的全部历史版本？此操作不可恢复。`, '删除全部历史');
 			if (!ok) return { deleted: false };
 
 			await ctx.adapter.deleteNoteHistory(noteId);
+			this.invalidateHistoryCache();
 			await this.refresh(ctx, true);
 			return { deleted: true };
 		},
@@ -181,6 +196,11 @@ export class TrashFeature implements Feature {
 		}, 800);
 	}
 
+	async onSyncComplete(ctx: FeatureContext): Promise<void> {
+		this.invalidateHistoryCache();
+		await this.refresh(ctx, true);
+	}
+
 	dispose(): void {
 		if (this.refreshTimer) clearTimeout(this.refreshTimer);
 		this.refreshTimer = null;
@@ -189,6 +209,51 @@ export class TrashFeature implements Feature {
 	private async refresh(ctx: FeatureContext, broadcast: boolean): Promise<void> {
 		const state = await this.buildState(ctx);
 		if (broadcast) ctx.broadcast('feature:state', { featureId: this.id, state });
+	}
+
+	private invalidateHistoryCache(): void {
+		this.historySource = null;
+	}
+
+	private async loadHistorySource(ctx: FeatureContext): Promise<{ revisions: RevisionRecord[]; notes: NoteRecord[] }> {
+		if (this.historySource && Date.now() - this.historySource.at < HISTORY_CACHE_TTL) return this.historySource;
+
+		try {
+			const [revisions, notes] = await Promise.all([
+				ctx.adapter.listAllRevisions(),
+				ctx.adapter.allNotes(),
+			]);
+			this.historySource = { revisions, notes, at: Date.now() };
+		} catch (error) {
+			this.logger.warn('could not load revision history', error);
+			this.historySource = { revisions: [], notes: [], at: Date.now() };
+		}
+
+		return this.historySource;
+	}
+
+	private async buildHistory(
+		ctx: FeatureContext,
+		trashNotes: TrashNote[],
+		folders: FolderRecord[],
+		policy: TrashPolicy,
+	): Promise<RevisionGroup[]> {
+		const source = await this.loadHistorySource(ctx);
+
+		const noteMeta = new Map<string, { title: string; parentId: string; deleted: boolean }>();
+		for (const note of source.notes) {
+			noteMeta.set(note.id, { title: note.title, parentId: note.parentId, deleted: note.deleted });
+		}
+		for (const note of trashNotes) {
+			noteMeta.set(note.id, { title: note.title, parentId: note.parentId, deleted: true });
+		}
+
+		const folderMeta = new Map<string, { title: string; deleted: boolean }>();
+		for (const folder of folders) {
+			folderMeta.set(folder.id, { title: folder.title, deleted: folder.deletedTime > 0 });
+		}
+
+		return groupRevisionsByNote(source.revisions, noteMeta, folderMeta, policy);
 	}
 
 	private async findNote(ctx: FeatureContext, noteId: string): Promise<TrashNote | null> {
@@ -260,25 +325,13 @@ export class TrashFeature implements Feature {
 			};
 		});
 
-		const selected = await ctx.adapter.selectedNote();
-		let revisions: RevisionInfo[] = [];
-
-		if (selected) {
-			const raw = await ctx.adapter.listRevisions(selected.id);
-			revisions = raw.map(revision => ({
-				id: revision.id,
-				updatedTime: revision.updatedTime,
-				expiresAt: policy.revisionsEnabled ? revision.updatedTime + policy.revisionTtlDays * DAY_MS : 0,
-			}));
-		}
+		const history = await this.buildHistory(ctx, trashNotes, folders, policy);
 
 		return {
 			notes: trashNotes,
 			folders: trashFolders,
 			policy,
-			revisionsNoteId: selected?.id ?? null,
-			revisionsNoteTitle: selected?.title ?? '',
-			revisions,
+			history,
 		};
 	}
 

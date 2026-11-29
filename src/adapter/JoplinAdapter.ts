@@ -1,5 +1,5 @@
 import joplin from 'api';
-import { TreeNote } from '../shared/types';
+import { RevisionRecord, TreeNote } from '../shared/types';
 
 export interface SelectedNote {
 	id: string;
@@ -104,7 +104,7 @@ export class JoplinAdapter {
 	}
 
 	/** One page of notes, newest first. Bodies are included for link parsing. */
-	async notesPage(page: number, limit = 100, includeBody = true): Promise<NotePage> {
+	async notesPage(page: number, limit = 100, includeBody = true, includeDeleted = false): Promise<NotePage> {
 		const fields = includeBody
 			? ['id', 'title', 'body', 'parent_id', 'updated_time', 'deleted_time']
 			: ['id', 'title', 'parent_id', 'updated_time', 'deleted_time'];
@@ -115,6 +115,7 @@ export class JoplinAdapter {
 			order_by: 'updated_time',
 			order_dir: 'DESC',
 			fields,
+			...(includeDeleted ? { include_deleted: '1' } : {}),
 		});
 
 		const items = Array.isArray(result?.items) ? result.items : [];
@@ -122,6 +123,19 @@ export class JoplinAdapter {
 			items: items.map(toNoteRecord),
 			hasMore: typeof result?.has_more === 'boolean' ? result.has_more : items.length >= limit,
 		};
+	}
+
+	/** All notes, bodies omitted (used to resolve history titles cheaply). */
+	async allNotes(includeDeleted = false): Promise<NoteRecord[]> {
+		const output: NoteRecord[] = [];
+		for (let page = 1; page <= 200; page++) {
+			const { items, hasMore } = await this.notesPage(page, 100, false, includeDeleted);
+			for (const note of items) {
+				if (note.id) output.push(note);
+			}
+			if (!hasMore || items.length === 0) break;
+		}
+		return output;
 	}
 
 	async noteById(noteId: string): Promise<NoteRecord | null> {
@@ -357,23 +371,25 @@ export class JoplinAdapter {
 		await joplin.data.delete(['folders', folderId], { permanent: '1' });
 	}
 
-	/** Revision list of one note (the API has no per-note filter, so the pages are filtered locally). */
-	async listRevisions(noteId: string): Promise<{ id: string; updatedTime: number }[]> {
-		const output: { id: string; updatedTime: number }[] = [];
+	/** All note revisions (the API has no batch endpoint, so every page is read once). */
+	async listAllRevisions(): Promise<RevisionRecord[]> {
+		const output: RevisionRecord[] = [];
 
-		for (let page = 1; page <= 50; page++) {
+		for (let page = 1; page <= 200; page++) {
 			const result = await joplin.data.get(['revisions'], {
 				page,
 				limit: 100,
-				fields: ['id', 'item_id', 'item_type', 'item_updated_time', 'created_time', 'updated_time'],
+				fields: ['id', 'item_id', 'item_type', 'item_updated_time', 'updated_time'],
 			});
 
 			const items = Array.isArray(result?.items) ? result.items : [];
 			for (const item of items) {
-				if (item?.item_id !== noteId) continue;
-				if (typeof item.id !== 'string') continue;
+				if (typeof item?.id !== 'string' || typeof item.item_id !== 'string') continue;
+				// 1 = ModelType.Note. Ignore any other item type defensively.
+				if (typeof item.item_type === 'number' && item.item_type !== 1) continue;
 				output.push({
 					id: item.id,
+					noteId: item.item_id,
 					updatedTime: typeof item.item_updated_time === 'number'
 						? item.item_updated_time
 						: (typeof item.updated_time === 'number' ? item.updated_time : 0),

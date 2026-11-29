@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.6] - 2026-11-29
+
+### Added
+
+- 历史版本面板现在展示**所有笔记**的历史，按笔记分组并显示所属笔记本、回收站状态与版本数，
+  无需先选中某篇笔记
+
+### Changed
+
+- 历史版本加载增加短时缓存，避免每次切换笔记都重新扫描全部 revisions
+
 ## [0.7.5] - 2026-11-29
 
 ### Fixed

@@ -1,4 +1,4 @@
-import { RevisionInfo, TrashFolder, TrashNote, TrashState } from '../../shared/types';
+import { RevisionGroup, RevisionInfo, TrashFolder, TrashNote, TrashState } from '../../shared/types';
 import { DAY_MS, daysLeft, formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
@@ -7,9 +7,7 @@ const EMPTY_STATE: TrashState = {
 	notes: [],
 	folders: [],
 	policy: { autoDeletionEnabled: true, ttlDays: 90, revisionsEnabled: true, revisionTtlDays: 90 },
-	revisionsNoteId: null,
-	revisionsNoteTitle: '',
-	revisions: [],
+	history: [],
 };
 
 type TrashEntry =
@@ -149,9 +147,17 @@ export class TrashView implements View {
 		}
 	}
 
-	private sortedRevisions(): { revision: RevisionInfo; reverseIndex: number }[] {
-		// The backend returns revisions newest-first; `reverseIndex` must refer to that order.
-		const entries = this.state.revisions.map((revision, reverseIndex) => ({ revision, reverseIndex }));
+	private sortedHistoryGroups(): RevisionGroup[] {
+		const latest = (group: RevisionGroup): number => group.revisions[0]?.updatedTime ?? 0;
+		const groups = this.state.history.slice();
+		return this.historySort === 'updated-asc'
+			? groups.sort((a, b) => latest(a) - latest(b))
+			: groups.sort((a, b) => latest(b) - latest(a));
+	}
+
+	private sortedGroupRevisions(group: RevisionGroup): { revision: RevisionInfo; reverseIndex: number }[] {
+		// The backend keeps each group newest-first; `reverseIndex` must refer to that order.
+		const entries = group.revisions.map((revision, reverseIndex) => ({ revision, reverseIndex }));
 		return this.historySort === 'updated-asc'
 			? entries.sort((a, b) => a.revision.updatedTime - b.revision.updatedTime)
 			: entries.sort((a, b) => b.revision.updatedTime - a.revision.updatedTime);
@@ -269,27 +275,27 @@ export class TrashView implements View {
 		}
 	}
 
-	private async restoreRevision(noteId: string, reverseIndex: number): Promise<void> {
+	private async restoreRevision(noteId: string, reverseIndex: number, noteTitle: string): Promise<void> {
 		try {
-			await this.ctx.request('trash.restoreRevision', { noteId, reverseIndex });
+			await this.ctx.request('trash.restoreRevision', { noteId, reverseIndex, noteTitle });
 			await this.reload();
 		} catch (error) {
 			this.footerEl.textContent = `恢复历史失败：${error instanceof Error ? error.message : String(error)}`;
 		}
 	}
 
-	private async deleteRevision(revisionId: string): Promise<void> {
+	private async deleteRevision(revisionId: string, noteTitle: string): Promise<void> {
 		try {
-			await this.ctx.request('trash.deleteRevision', { revisionId });
+			await this.ctx.request('trash.deleteRevision', { revisionId, noteTitle });
 			await this.reload();
 		} catch (error) {
 			this.footerEl.textContent = `删除历史失败：${error instanceof Error ? error.message : String(error)}`;
 		}
 	}
 
-	private async deleteHistory(noteId: string): Promise<void> {
+	private async deleteHistory(noteId: string, noteTitle: string): Promise<void> {
 		try {
-			await this.ctx.request('trash.deleteHistory', { noteId });
+			await this.ctx.request('trash.deleteHistory', { noteId, noteTitle });
 			await this.reload();
 		} catch (error) {
 			this.footerEl.textContent = `删除历史失败：${error instanceof Error ? error.message : String(error)}`;
@@ -311,39 +317,34 @@ export class TrashView implements View {
 			'回收站是空的',
 		));
 
-		if (state.revisionsNoteId) {
-			const headerExtra = h('button', {
-				class: 'ne-icon-btn',
-				type: 'button',
-				title: '删除当前笔记的全部历史',
-				text: '🗑',
-				onClick: () => { void this.deleteHistory(state.revisionsNoteId as string); },
-			});
-
-			fragment.append(this.renderSection(
-				'history',
-				`历史 · ${state.revisionsNoteTitle}`,
-				state.revisions.length,
-				this.sortedRevisions().map(entry => this.renderRevisionRow(entry.revision, entry.reverseIndex, state.revisionsNoteId as string)),
-				'当前笔记还没有历史版本',
-				headerExtra,
-			));
-		}
+		const historyCount = state.history.reduce((sum, group) => sum + group.revisions.length, 0);
+		fragment.append(this.renderSection(
+			'history',
+			'历史 · 全部笔记',
+			historyCount,
+			this.sortedHistoryGroups().map(group => this.renderHistoryGroup(group)),
+			'还没有任何笔记的历史版本',
+		));
 
 		this.listEl.replaceChildren(fragment);
 
 		this.statsEl.textContent = this.renderStats();
-		this.emptyEl.textContent = state.notes.length === 0 && state.folders.length === 0 && state.revisions.length === 0 ? '' : '';
+		this.emptyEl.textContent = state.notes.length === 0 && state.folders.length === 0 && state.history.length === 0 ? '' : '';
 		this.emptyEl.classList.add('ne-hidden');
 
 		this.renderFooter();
 	}
 
 	private renderStats(): string {
+		const trashParts: string[] = [];
+		if (this.state.folders.length > 0) trashParts.push(`${this.state.folders.length} 个笔记本`);
+		if (this.state.notes.length > 0) trashParts.push(`${this.state.notes.length} 篇笔记`);
+
+		const revisionCount = this.state.history.reduce((sum, group) => sum + group.revisions.length, 0);
 		const parts: string[] = [];
-		if (this.state.folders.length > 0) parts.push(`${this.state.folders.length} 个笔记本`);
-		if (this.state.notes.length > 0) parts.push(`${this.state.notes.length} 篇笔记`);
-		return parts.length > 0 ? `${parts.join(' · ')}在回收站` : '';
+		if (trashParts.length > 0) parts.push(`${trashParts.join(' · ')}在回收站`);
+		if (revisionCount > 0) parts.push(`${this.state.history.length} 篇笔记有历史（${revisionCount} 个版本）`);
+		return parts.join(' · ');
 	}
 
 	private renderSection(key: string, title: string, count: number, rows: HTMLElement[], emptyHint: string, extra?: HTMLElement): HTMLElement {
@@ -463,7 +464,54 @@ export class TrashView implements View {
 		});
 	}
 
-	private renderRevisionRow(revision: TrashState['revisions'][number], index: number, noteId: string): HTMLElement {
+	private renderHistoryGroup(group: RevisionGroup): HTMLElement {
+		const key = `history:${group.noteId}`;
+		const collapsed = this.collapsedSections.has(key);
+
+		const toggle = h('button', {
+			class: 'ne-history-group-toggle',
+			type: 'button',
+			'aria-expanded': String(!collapsed),
+			onClick: () => this.toggleSection(key),
+		},
+			h('span', { class: 'ne-chevron', text: collapsed ? '▸' : '▾', 'aria-hidden': 'true' }),
+			h('span', { class: 'ne-history-group-title', text: group.noteTitle }),
+			group.noteDeleted ? h('span', { class: 'ne-badge ne-badge-warn', text: '回收站' }) : null,
+			h('span', { class: 'ne-row-meta', text: group.folderTitle }),
+			h('span', { class: 'ne-count', text: String(group.revisions.length) }),
+		);
+
+		const openButton = h('button', {
+			class: 'ne-icon-btn',
+			type: 'button',
+			title: group.noteDeleted ? '在 Joplin 中打开（回收站笔记）' : '在 Joplin 中打开该笔记',
+			text: '👁',
+			onClick: () => { void this.openInJoplin(group.noteId); },
+		});
+
+		const deleteButton = h('button', {
+			class: 'ne-icon-btn ne-icon-btn-danger',
+			type: 'button',
+			title: '删除该笔记的全部历史',
+			text: '🗑',
+			onClick: () => { void this.deleteHistory(group.noteId, group.noteTitle); },
+		});
+
+		return h('div', { class: 'ne-history-group' },
+			h('div', { class: 'ne-history-group-header' }, toggle, openButton, deleteButton),
+			h('div', { class: `ne-history-group-body${collapsed ? ' ne-hidden' : ''}` },
+				this.sortedGroupRevisions(group).map(entry => this.renderRevisionRow(
+					entry.revision,
+					entry.reverseIndex,
+					group.noteId,
+					group.noteTitle,
+					!group.noteDeleted,
+				)),
+			),
+		);
+	}
+
+	private renderRevisionRow(revision: RevisionInfo, index: number, noteId: string, noteTitle: string, restorable: boolean): HTMLElement {
 		const policy = this.state.policy;
 		const expiresIn = policy.revisionsEnabled ? Math.max(0, Math.ceil((revision.expiresAt - Date.now()) / DAY_MS)) : null;
 
@@ -473,16 +521,17 @@ export class TrashView implements View {
 				h('button', {
 					class: 'ne-icon-btn',
 					type: 'button',
-					title: '恢复这个版本',
+					title: restorable ? '恢复这个版本' : '回收站中的笔记无法恢复历史版本，请先恢复笔记',
 					text: '↩',
-					onClick: () => { void this.restoreRevision(noteId, index); },
+					disabled: !restorable,
+					onClick: () => { void this.restoreRevision(noteId, index, noteTitle); },
 				}),
 				h('button', {
 					class: 'ne-icon-btn ne-icon-btn-danger',
 					type: 'button',
 					title: '删除这个版本',
 					text: '✕',
-					onClick: () => { void this.deleteRevision(revision.id); },
+					onClick: () => { void this.deleteRevision(revision.id, noteTitle); },
 				}),
 			),
 			h('div', { class: 'ne-row-meta-row' },
