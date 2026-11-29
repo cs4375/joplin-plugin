@@ -1,0 +1,47 @@
+{
+	"name": "joplin-plugin-notes-explorer",
+	"version": "0.6.0",
+	"description": "Notes Explorer: note outline, backlinks, notebook tree and link graph for Joplin",
+	"scripts": {
+		"dist": "webpack --env joplin-plugin-config=buildMain && webpack --env joplin-plugin-config=buildExtraScripts && webpack --env joplin-plugin-config=createArchive",
+		"build": "webpack --env joplin-plugin-config=buildMain && webpack --env joplin-plugin-config=buildExtraScripts",
+		"test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+		"updateVersion": "webpack --env joplin-plugin-config=updateVersion",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"verify": "npm run typecheck && npm test"
+	},
+	"keywords": [
+		"joplin-plugin"
+	],
+	"license": "MIT",
+	"files": [
+		"publish"
+	],
+	"devDependencies": {
+		"@types/node": "^18.19.0",
+		"chalk": "^4.1.2",
+		"copy-webpack-plugin": "^11.0.0",
+		"fs-extra": "^10.1.0",
+		"glob": "^8.1.0",
+		"tar": "^6.2.0",
+		"ts-loader": "^9.5.1",
+		"typescript": "^5.4.5",
+		"webpack": "^5.90.0",
+		"webpack-cli": "^4.10.0"
+	},
+	"dependencies": {
+		"@joplin/fork-uslug": "^2.0.10"
+	},
+	"author": "cs4375",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/cs4375/joplin-plugin.git"
+	},
+	"homepage": "https://github.com/cs4375/joplin-plugin",
+	"bugs": {
+		"url": "https://github.com/cs4375/joplin-plugin/issues"
+	},
+	"engines": {
+		"node": ">=18"
+	}
+}

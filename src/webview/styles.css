@@ -1,0 +1,614 @@
+/* Notes Explorer panel styles.
+   Uses Joplin's theme CSS variables so it follows the active theme. */
+
+:root {
+	--ne-bg: var(--joplin-background-color, #fff);
+	--ne-color: var(--joplin-color, #222);
+	--ne-faded: var(--joplin-color-faded, #777);
+	--ne-hover: var(--joplin-background-color-hover, rgba(0, 0, 0, 0.06));
+	--ne-selected: var(--joplin-selected-color, rgba(0, 0, 0, 0.1));
+	--ne-divider: var(--joplin-divider-color, rgba(0, 0, 0, 0.12));
+	--ne-accent: var(--joplin-url-color, #1a73e8);
+	--ne-error: var(--joplin-color-error, #c5221f);
+	--ne-font: var(--joplin-font-family, system-ui, -apple-system, 'Segoe UI', sans-serif);
+	--ne-font-size: var(--joplin-font-size, 13px);
+	--ne-line: var(--joplin-line-height, 1.5);
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+	height: 100%;
+}
+
+body {
+	background: var(--ne-bg);
+	color: var(--ne-color);
+	font-family: var(--ne-font);
+	font-size: var(--ne-font-size);
+	line-height: var(--ne-line);
+	overflow: hidden;
+}
+
+.ne-root {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.ne-root *,
+.ne-root *::before,
+.ne-root *::after {
+	box-sizing: border-box;
+}
+
+.ne-hidden {
+	display: none !important;
+}
+
+.ne-shell {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+
+.ne-loading {
+	padding: 16px;
+	color: var(--ne-faded);
+}
+
+/* Tabs (only shown once the plugin has more than one view) */
+
+.ne-tabbar {
+	display: flex;
+	gap: 2px;
+	padding: 4px 6px 0;
+	border-bottom: 1px solid var(--ne-divider);
+	flex: 0 0 auto;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.ne-tabbar::-webkit-scrollbar {
+	display: none;
+}
+
+.ne-tab {
+	appearance: none;
+	border: 0;
+	background: transparent;
+	color: var(--ne-faded);
+	font: inherit;
+	padding: 5px 10px 6px;
+	border-bottom: 2px solid transparent;
+	cursor: pointer;
+	white-space: nowrap;
+	border-radius: 3px 3px 0 0;
+}
+
+.ne-tab:hover {
+	background: var(--ne-hover);
+	color: var(--ne-color);
+}
+
+.ne-tab.ne-active {
+	color: var(--ne-color);
+	border-bottom-color: var(--ne-accent);
+}
+
+.ne-tab:focus-visible,
+.ne-row:focus-visible,
+.ne-icon-btn:focus-visible,
+.ne-btn:focus-visible,
+.ne-select:focus-visible,
+.ne-input:focus-visible {
+	outline: 2px solid var(--ne-accent);
+	outline-offset: -2px;
+}
+
+.ne-note-title {
+	flex: 0 0 auto;
+	padding: 6px 10px;
+	font-weight: 600;
+	border-bottom: 1px solid var(--ne-divider);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ne-content {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+}
+
+.ne-pane {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.ne-view {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+
+/* Toolbar */
+
+.ne-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px;
+	flex: 0 0 auto;
+}
+
+.ne-toolbar-secondary {
+	padding-top: 0;
+	padding-bottom: 2px;
+	color: var(--ne-faded);
+}
+
+.ne-input {
+	flex: 1 1 auto;
+	min-width: 0;
+	padding: 4px 8px;
+	border: 1px solid var(--ne-divider);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+}
+
+.ne-input::placeholder {
+	color: var(--ne-faded);
+}
+
+.ne-select {
+	flex: 0 0 auto;
+	padding: 4px 6px;
+	border: 1px solid var(--ne-divider);
+	border-radius: 4px;
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	cursor: pointer;
+}
+
+.ne-icon-btn,
+.ne-btn {
+	appearance: none;
+	border: 1px solid var(--ne-divider);
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	border-radius: 4px;
+	padding: 3px 8px;
+	cursor: pointer;
+	line-height: 1.4;
+	flex: 0 0 auto;
+}
+
+.ne-icon-btn:hover,
+.ne-btn:hover {
+	background: var(--ne-hover);
+}
+
+.ne-count {
+	font-size: 0.85em;
+}
+
+/* Outline list */
+
+.ne-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	scrollbar-color: var(--joplin-scrollbar-color, #bbb) transparent;
+}
+
+.ne-row {
+	appearance: none;
+	display: flex;
+	align-items: baseline;
+	gap: 4px;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	text-align: left;
+	padding: 3px 8px 3px 6px;
+	cursor: pointer;
+	border-radius: 3px;
+}
+
+.ne-row:hover {
+	background: var(--ne-hover);
+}
+
+.ne-row:active {
+	background: var(--ne-selected);
+}
+
+.ne-chevron {
+	flex: 0 0 auto;
+	width: 12px;
+	text-align: center;
+	color: var(--ne-faded);
+	font-size: 0.9em;
+	user-select: none;
+}
+
+.ne-chevron-empty {
+	visibility: hidden;
+}
+
+.ne-row-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ne-badge {
+	flex: 0 0 auto;
+	font-size: 0.75em;
+	padding: 0 4px;
+	border-radius: 3px;
+	color: var(--ne-faded);
+	border: 1px solid var(--ne-divider);
+}
+
+/* States */
+
+.ne-empty {
+	flex: 1 1 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 20px 16px;
+	color: var(--ne-faded);
+	text-align: center;
+}
+
+.ne-footer {
+	flex: 0 0 auto;
+	padding: 6px 10px;
+	border-top: 1px solid var(--ne-divider);
+	color: var(--ne-faded);
+	font-size: 0.85em;
+}
+
+.ne-error {
+	padding: 16px;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.ne-error-title {
+	font-weight: 600;
+}
+
+.ne-error-message {
+	color: var(--ne-error);
+	overflow-wrap: anywhere;
+}
+
+/* Backlinks view */
+
+.ne-section {
+	border-bottom: 1px solid var(--ne-divider);
+}
+
+.ne-section:last-child {
+	border-bottom: 0;
+}
+
+.ne-section-header {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	color: var(--ne-faded);
+	font: inherit;
+	font-size: 0.85em;
+	padding: 6px 8px;
+	cursor: pointer;
+	text-align: left;
+}
+
+.ne-section-header:hover {
+	background: var(--ne-hover);
+	color: var(--ne-color);
+}
+
+.ne-section-header:focus-visible {
+	outline: 2px solid var(--ne-accent);
+	outline-offset: -2px;
+}
+
+.ne-section-title {
+	font-weight: 600;
+	letter-spacing: 0.02em;
+}
+
+.ne-section-body {
+	padding-bottom: 4px;
+}
+
+.ne-row-block {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	width: 100%;
+	padding: 6px 10px 6px 12px;
+	border-radius: 0;
+	text-align: left;
+}
+
+.ne-row-block:hover {
+	background: var(--ne-hover);
+}
+
+.ne-row-title {
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.ne-row-context {
+	color: var(--ne-faded);
+	font-size: 0.92em;
+	overflow-wrap: anywhere;
+	display: -webkit-box;
+	-webkit-line-clamp: 3;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.ne-row-meta {
+	color: var(--ne-faded);
+	font-size: 0.78em;
+}
+
+.ne-row-muted {
+	cursor: default;
+	background: transparent;
+}
+
+.ne-row-muted:hover {
+	background: transparent;
+}
+
+.ne-row-muted .ne-row-title {
+	color: var(--ne-faded);
+}
+
+.ne-section-empty {
+	padding: 4px 14px 8px;
+	color: var(--ne-faded);
+	font-size: 0.88em;
+}
+
+.ne-index-status {
+	font-variant-numeric: tabular-nums;
+}
+
+.ne-icon-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+/* Notebook tree */
+
+.ne-tree-row {
+	align-items: center;
+}
+
+.ne-tree-folder .ne-row-text {
+	font-weight: 500;
+}
+
+.ne-tree-icon {
+	flex: 0 0 auto;
+	font-size: 0.9em;
+	opacity: 0.85;
+}
+
+.ne-todo-mark {
+	flex: 0 0 auto;
+	color: var(--ne-faded);
+	font-size: 0.9em;
+}
+
+.ne-tree-note.ne-current {
+	background: var(--ne-selected);
+}
+
+.ne-flash {
+	animation: ne-flash-fade 1.2s ease-out;
+}
+
+@keyframes ne-flash-fade {
+	from {
+		background: var(--ne-selected);
+	}
+	to {
+		background: transparent;
+	}
+}
+
+.ne-tree-more {
+	color: var(--ne-faded);
+	font-size: 0.85em;
+}
+
+/* Graph view */
+
+.ne-graph-stage {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: hidden;
+	background: var(--ne-bg);
+	cursor: grab;
+}
+
+.ne-graph-canvas {
+	position: absolute;
+	inset: 0;
+	display: block;
+	touch-action: none;
+}
+
+.ne-graph-overlay {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+	text-align: center;
+	color: var(--ne-faded);
+	pointer-events: none;
+	background: var(--ne-bg);
+	opacity: 0.92;
+}
+
+.ne-graph-filter {
+	max-width: 140px;
+}
+
+.ne-checkbox {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--ne-faded);
+	font-size: 0.85em;
+	cursor: pointer;
+}
+
+.ne-graph .ne-toolbar-secondary {
+	justify-content: space-between;
+}
+
+/* Graph filters / legend */
+
+.ne-select-small {
+	padding: 2px 4px;
+	font-size: 0.85em;
+}
+
+.ne-graph-filters {
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.ne-graph-legend {
+	gap: 10px;
+	font-size: 0.8em;
+	align-items: center;
+}
+
+.ne-legend-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.ne-legend-dot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+}
+
+.ne-legend-diamond {
+	border-radius: 0;
+	transform: rotate(45deg) scale(0.9);
+}
+
+.ne-legend-square {
+	border-radius: 1px;
+}
+
+/* Trash / resources manager */
+
+.ne-section-header-static {
+	cursor: default;
+}
+
+.ne-section-header-static:hover {
+	background: transparent;
+}
+
+.ne-row-title-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+}
+
+.ne-row-title-row .ne-row-title {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.ne-row-meta-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.ne-badge-danger {
+	color: var(--ne-error);
+	border-color: var(--ne-error);
+}
+
+.ne-icon-btn-danger:hover {
+	color: var(--ne-error);
+	border-color: var(--ne-error);
+}
+
+.ne-btn-danger:hover {
+	color: var(--ne-error);
+	border-color: var(--ne-error);
+}
+
+.ne-link-btn {
+	appearance: none;
+	border: 0;
+	background: transparent;
+	color: var(--ne-accent);
+	font: inherit;
+	font-size: 0.82em;
+	padding: 0;
+	cursor: pointer;
+	text-decoration: underline;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ne-wrap {
+	flex-wrap: wrap;
+}
+
+.ne-policy {
+	white-space: pre-line;
+}

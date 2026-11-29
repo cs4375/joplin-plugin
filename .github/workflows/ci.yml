@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Verify data-safety invariants
+        run: |
+          set -e
+          if grep -rn "sqlite\|database\.sqlite" src/; then
+            echo "Unexpected direct database access"; exit 1
+          fi
+          if grep -rn "setText\|insertText\|replaceSelection" src/; then
+            echo "Unexpected editor write"; exit 1
+          fi
+          grep -rn "joplin\.data\.\(post\|put\|patch\|delete\)" src/ | grep -v "src/adapter/JoplinAdapter.ts" && {
+            echo "Write API outside the adapter"; exit 1
+          }
+          echo "data-safety checks passed"

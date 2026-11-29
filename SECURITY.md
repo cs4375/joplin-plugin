@@ -1,0 +1,22 @@
+# Security & Data Safety
+
+## 数据安全承诺
+
+- **浏览类功能只读**：不修改笔记、笔记本、标签、附件，也不改动 Joplin 数据库结构。
+- **管理类操作**（恢复/永久删除/清理历史/删除附件）只在用户点击后执行，且破坏性操作有二次确认。
+- 插件不会发起任何网络请求；索引缓存只写入插件自己的数据目录。
+
+## 插件会写入什么
+
+| 位置 | 内容 |
+|---|---|
+| `plugin-data/<pluginId>/index.v1.json` | 链接索引缓存（笔记 id/标题、上下文字符串片段、标签/附件目录） |
+| `plugin-data/<pluginId>/notes-explorer.log` | 诊断日志（id、数量、错误信息） |
+| `plugin-<pluginId>.*` | 3 个 UI 状态设置（上次 Tab、大纲折叠、目录树展开） |
+
+关闭 `index.persist` 或删除 `plugin-data/<pluginId>/` 即可清除缓存，不影响笔记。
+
+## 报告安全问题
+
+请通过 GitHub 仓库的 **Security → Report a vulnerability**（GitHub Security Advisories）私下报告，
+不要直接开公开 issue。我们会在确认后尽快回复并修复。

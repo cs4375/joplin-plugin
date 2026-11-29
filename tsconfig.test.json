@@ -1,0 +1,19 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"outDir": "./dist-test",
+		"rootDir": ".",
+		"sourceMap": false
+	},
+	"include": [
+		"src/core/**/*.ts",
+		"src/types/**/*.d.ts",
+		"test/**/*.ts"
+	],
+	"exclude": [
+		"node_modules",
+		"dist",
+		"dist-test",
+		"publish"
+	]
+}

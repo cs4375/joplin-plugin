@@ -1,0 +1,17 @@
+{
+	"compilerOptions": {
+		"outDir": "./dist/",
+		"module": "commonjs",
+		"target": "es2019",
+		"lib": ["es2020", "dom", "dom.iterable"],
+		"allowJs": true,
+		"baseUrl": ".",
+		"strict": true,
+		"esModuleInterop": true,
+		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"moduleResolution": "node",
+		"types": ["node"]
+	},
+	"exclude": ["node_modules", "dist", "dist-test", "publish"]
+}

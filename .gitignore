@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-test/
+publish/
+*.jpl
+*.tsbuildinfo
+
+# test/coverage output
+coverage/
+.nyc_output/
+
+# logs & local env
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,286 @@
+# Notes Explorer（Joplin 插件）
+
+一个可扩展的「笔记导航 / 关系浏览 / 数据治理」侧边面板：**大纲 · 反链 · 目录树 · 图谱 · 回收站 · 附件**（对标 Obsidian）。
+设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.6.0**。
+> 仓库中的插件 id 使用占位符 `io.github.cs4375.notes-explorer`；
+> 发布前运行 `node scripts/set-identity.mjs --user <your-github-user>` 替换（见 [docs/PUBLISHING.md](./docs/PUBLISHING.md)）。
+
+> ## 🔒 数据安全：**默认只读；管理操作需显式确认**
+>
+> - **浏览类功能全部只读**：笔记、笔记本、标签、附件不会被自动创建/修改/删除
+> - **不改动** Joplin 数据库结构（不建表/列/触发器，不直接读 `database.sqlite`），不写入笔记正文
+> - 新增加的回收站/附件管理：**只有你点击「恢复 / 永久删除 / 清理」才会写入**，且破坏性操作都有二次确认
+> - 唯一自动写入：插件自己的数据目录（索引缓存 + 诊断日志）与 3 个插件命名空间设置
+>
+> 写入清单与核查方法见「🔒 数据安全」章节；清理时间见下方「⏳ 自动删除策略」。
+
+## ⏳ 自动删除策略（重点）
+
+四个入口的清理规则来自 Joplin 自身，插件只读取并**在界面上标注**（不会替你改这些设置）：
+
+| 数据 | 默认保留 | 什么时候自动删除 | 判定条件 |
+|---|---|---|---|
+| **回收站** | **90 天**（1–300，可设置关闭） | **Joplin 启动时**执行一次，之后**每 18 小时**再执行 | `deleted_time` 超过保留期 → 永久删除；回收站里的**空笔记本**才会被顺带删除 |
+| **历史版本** | **90 天**（可设置关闭） | 启动后约 4 秒执行，之后**每 10 分钟**整理 | `item_updated_time` 超过保留期 → 旧版本会先**合并成基线**再删除，所以历史不会一次性全消失 |
+| **未引用附件** | **90 天**（跟随历史保留天数） | 启动后约 30 秒执行，之后**每 4 小时**检查 | 没有任何笔记关联（`note_resources`）且 `last_seen_time` 超期 → 删除；**被引用的附件永不自动删除** |
+| 索引缓存 / 日志 | 不限 | 不会自动删除 | 可在设置关闭 `index.persist` 或手动删除 |
+
+> 因此：超过保留期的回收站条目，可能在你打开面板前就已被 Joplin 在启动时永久删除（这是 Joplin 的行为，不是插件删除的）。
+
+## 已实现（M0 – M6）
+
+面板为单面板 + 内部 Tab：**大纲** / **反链** / **目录** / **图谱** / **回收站** / **附件**。
+
+### 大纲（M1）
+
+- 当前笔记的标题树：层级、折叠、过滤、层级切换、标题计数
+- 点击标题跳转（三级回退）：
+  1. `scrollToHash(slug)`（编辑器 / 预览都支持）
+  2. `editor.scrollToText({ text })`（仅当标题文本在笔记中唯一时启用）
+  3. `openItem(':/<id>#<slug>')` 由 Joplin 自行处理
+- slug 与 Joplin 渲染完全一致（`@joplin/fork-uslug` + markdown-it-anchor 5.x 的 `-2`/`-3` 去重规则）
+- 解析时跳过代码块、行内代码、YAML front matter、HTML 注释
+
+### 反链（M2）
+
+- 链接解析：`[x](:/id)`、`[x](joplin://id)`、裸链接、引用式链接（`[x][ref]` + `[ref]: :/id`），支持 `#anchor`
+- 全量索引（后台、分页）+ 单篇增量更新（编辑后 ~0.6s）+ 同步后自动重建
+- 反链面板：引用方（来源笔记 / 上下文片段 / 笔记本路径 / 行号）、出链、未解析链接
+- 点击引用 → 打开来源笔记并定位到对应行；点击出链 → 打开目标笔记
+- 索引状态（笔记数 / 链接数 / 未解析数 / 更新时间）与手动「重建索引」
+- 索引缓存到磁盘（`plugin-data/<id>/index.v1.json`），启动即可用，随后后台刷新
+
+### 目录树（M3）
+
+- 全部笔记本 / 子笔记本的层级树，按标题排序，显示已加载的笔记数量
+- 懒加载：展开笔记本时才请求其笔记（每页 100 条，可分页「加载更多」）
+- 点击笔记本展开并选中；点击笔记直接打开
+- 当前笔记高亮；「⌖」一键展开祖先并滚动定位（打开面板时可自动定位，可关）
+- 展开状态持久化（`ui.tree.expanded`），重启后自动恢复并补拉笔记
+- 过滤框匹配笔记本名与已加载的笔记名；「↻」刷新目录
+
+### 未链接提及（M4，反链面板内）
+
+- Aho-Corasick 多模式匹配：一次构建，O(文本) 扫描
+- 标题 + 别名（`mentions.aliases` JSON）都参与匹配；规范化（NFKC / 小写 / 空白）
+- 拉丁标题要求词边界（`TOC` 不会匹配 `TOCTOU`，但 `TOC说明` 会），CJK 直接子串匹配
+- 自动排除：链接语法、行内代码、代码块、front matter、HTML 注释、自引用
+- 同名标题（歧义）直接跳过，避免错误归属；可通过「标题最小长度」进一步降噪
+
+### 图谱（M5，对标 Obsidian）
+
+- **节点不限于笔记**：笔记 / **标签** / **附件（资源）** 都会成为节点（可分别开关）
+- **范围**：1 / 2 / 3 / 5 跳局部图，或「全库」；全库可**包含孤立笔记**
+- **方向**：局部图支持「双向 / 出链 / 入链」三种遍历方式；可显示**箭头**
+- **筛选**：标签、附件、孤立、箭头四个开关 + 关键字实时过滤（显示 `命中/总数` 与类型统计）
+- **着色与图例**：笔记按笔记本自动配色，标签为青绿菱形、附件为橙色方块，当前/根/邻居高亮
+- **布局**：Canvas 2D 自绘力导向布局（零依赖）；大图使用网格分桶斥力（O(n) 而非 O(n²)）
+- **交互**：滚轮缩放、拖拽平移、拖拽节点、悬停高亮邻居与标签、单击笔记打开、`⤢` 适配视图
+- **大图性能**：节点半径按度数开方增长；边用单条路径批量描边；>1200 节点只给高度数节点画标签
+- **规模保护**：按 `graph.maxNodes`（默认 2000，上限 5000）按连接数优先截断并提示
+
+### 回收站与历史（M6）
+
+- 回收站列表：标题、原笔记本、删除时间、**自动删除倒计时与精确日期**（已过期标红）
+- 「恢复」一键还原（所属笔记本也在回收站时会提示先去恢复笔记本）；「永久删除」需确认
+- 顶部「清空回收站」调用 Joplin 自带命令（由 Joplin 再次确认）
+- 历史版本：显示当前笔记的版本列表与保留期；可恢复某个版本、删除单个版本、删除全部历史
+- 底部常驻策略说明：保留天数、清理触发时机
+
+### 附件管理（M6）
+
+- 附件列表：大小、类型、更新时间、**被引用次数**与引用它的笔记（可点击跳转）
+- 统计：总数 / 总大小 / **未引用数量与占用空间**；支持按「全部 / 未引用 / 已引用」筛选与关键字过滤
+- 「清理未引用」批量删除（需确认）；单个附件删除同样需要确认
+- 底部说明：未引用附件通常会在 90 天后由 Joplin 自动清理（启动时 + 每 4 小时）
+
+### 通用
+
+- 加密笔记、无标题笔记、标题过多等降级状态
+- 命令 / 菜单 / 工具栏入口；设置项；UI 状态（上次视图、折叠状态）持久化
+
+## 🔒 数据安全（只读保证与核查方法）
+
+**浏览类功能只读；管理类功能只在你显式操作时写入**，且破坏性操作都有二次确认。
+
+### 保证清单
+
+| 项目 | 结论 | 代码级核查 |
+|---|---|---|
+| 浏览（大纲 / 反链 / 目录 / 图谱 / 列表） | **只读** | 只使用 `joplin.data.get` / `joplin.workspace` |
+| 数据库结构 | 不新增表 / 列 / 触发器 | 无 `sqlite` / `database.sqlite` 访问 |
+| 笔记正文 | 不会自动改写 | 无 `editor.setText` / `insertText` / `replaceSelection` |
+| 编辑器操作 | 仅导航与滚动 | `openItem` / `scrollToHash` / `editor.scrollToText` |
+| 管理操作 | 仅显式点击时写入，且需确认 | 见下方「管理类写入」 |
+
+### 管理类写入（仅显式操作）
+
+| 操作 | 使用的 API | 确认方式 |
+|---|---|---|
+| 恢复回收站笔记 | `PUT /notes/:id`，`{ deleted_time: 0 }` | 点击「恢复」（可逆） |
+| 永久删除笔记 | `DELETE /notes/:id?permanent=1` | 二次确认 |
+| 清空回收站 | Joplin 命令 `emptyTrash` | Joplin 自带确认框 |
+| 恢复历史版本 | Joplin 命令 `restoreNoteRevision` | 二次确认（当前内容会先存为历史） |
+| 删除单个 / 全部历史 | `DELETE /revisions/:id`、`DELETE /notes/:id/revisions` | 二次确认 |
+| 删除附件 | `DELETE /resources/:id` | 二次确认 |
+
+### 插件的自动写入（无需用户操作）
+
+| 写入位置 | 内容 | 如何清除 |
+|---|---|---|
+| `plugin-data/io.github.cs4375.notes-explorer/index.v1.json` | 链接索引缓存：笔记 id/标题、链接与提及的上下文片段（≤300 字符）、标签/附件目录；**不含正文全文** | 设置里关闭 `index.persist`，或直接删除该文件 |
+| `plugin-data/io.github.cs4375.notes-explorer/notes-explorer.log` | 诊断日志：笔记 id、数量、错误信息，不含正文 | 直接删除 |
+| Joplin 设置 `plugin-io.github.cs4375.notes-explorer.*` | `ui.activeFeature` / `ui.toc.collapsed` / `ui.tree.expanded` | 卸载插件时由 Joplin 清理 |
+
+> 索引缓存**只在本机**，不上传、不联网（插件没有任何网络请求）。
+
+### 自检命令（可随时复核）
+
+```bash
+# 写 API 只应出现在 adapter（管理操作），且必须被确认框包裹
+grep -rn "joplin\.data\.\(post\|put\|patch\|delete\)" src/
+grep -rn "sqlite\|database\.sqlite" src/ || echo "无数据库访问"
+grep -rn "setText\|insertText\|replaceSelection" src/ || echo "无正文写入"
+grep -rn "commands.execute(" src/ | sed 's/^.*commands.execute(//'
+```
+
+预期输出：
+- 第一条只应命中 `src/adapter/JoplinAdapter.ts`（恢复/永久删除/删附件/删历史）；
+- 第二条、第三条均无输出；
+- 最后一条列出 `openItem`、`scrollToHash`、`editor.scrollToText`、`restoreNoteRevision`、`emptyTrash`。
+
+### 运行时核查（实测）
+
+```
+plugin-data/<pluginId>/    仅 index.v1.json + notes-explorer.log
+settings 表                仅 3 个 plugin-<pluginId>.* 键
+sqlite_master              无插件相关表 / 触发器
+notes / folders 表结构      保持 Joplin 原始列（32 / 15），未被扩展
+```
+
+## 开发
+
+```bash
+npm ci
+npm run typecheck  # TypeScript 类型检查
+npm test           # 核心逻辑单测（node:test，69 个用例）
+npm run dist       # 产出 publish/<pluginId>.jpl
+```
+
+构建由官方脚手架 webpack 配置驱动，**只有一处改动**：`extraScripts`（webview 脚本）输出为
+IIFE 而不是官方模板默认的 `commonjs`，因为 Joplin 以经典 `<script src>` 方式加载 webview 脚本
+（`libraryTarget: 'commonjs'` 会在 webview 中引用不存在的 `module`）。
+
+```
+src/
+├── index.ts                    # 注册命令/菜单/工具栏/设置，串联事件
+├── adapter/JoplinAdapter.ts    # 唯一的 joplin.* 封装
+├── core/                       # 纯逻辑，可单测
+│   ├── markdownScan.ts         # 共享扫描：代码块 / front matter / 注释
+│   ├── OutlineBuilder.ts       # 标题解析
+│   ├── LinkParser.ts           # 链接解析（含上下文片段）
+│   ├── LinkIndex.ts            # 正向 + 反向索引
+│   ├── LinkIndexer.ts          # 分页全量构建 / 单篇增量
+│   ├── NotebookTree.ts         # 笔记本树构建 / 祖先链 / 路径
+│   ├── MentionMatcher.ts       # Aho-Corasick 多模式匹配
+│   ├── MentionScanner.ts       # 提及扫描（排除链接/代码/注释）
+│   ├── GraphBuilder.ts         # 子图构建（跳数 / 截断）
+│   ├── retention.ts            # 保留期 / 到期时间 / 大小格式化
+│   ├── resourceSummary.ts      # 附件统计与排序
+│   ├── snippet.ts              # 段落上下文片段
+│   └── slug.ts                 # 与 Joplin 一致的 slug / 去重
+├── features/                   # 功能插件化：Feature 接口 + 注册表
+│   ├── Feature.ts
+│   ├── registry.ts
+│   ├── TocFeature.ts
+│   ├── BacklinksFeature.ts     # 反链 + 未链接提及
+│   ├── NotebookTreeFeature.ts
+│   ├── GraphFeature.ts
+│   ├── TrashFeature.ts         # 回收站 + 历史（含自动删除倒计时）
+│   └── ResourcesFeature.ts     # 附件管理与未引用清理
+├── persistence/IndexStore.ts   # 索引磁盘缓存
+├── panel/                      # 面板与 RPC
+│   ├── PanelManager.ts
+│   └── protocol.ts
+├── shared/types.ts             # 前后端共享类型
+├── webview/                    # 无 Node 环境，原生 TS + 极简渲染层
+│   ├── index.ts, shell.ts, api.ts, render.ts
+│   ├── views/OutlineView.ts
+│   ├── views/BacklinksView.ts
+│   ├── views/NotebookTreeView.ts
+│   ├── views/GraphView.ts      # Canvas 力导向图谱
+│   └── styles.css
+└── api/                        # 官方模板自带的 Joplin API 类型声明（勿改）
+```
+
+## 安装（手动）
+
+生成 `.jpl` 后，在 Joplin 中 **工具 → 选项 → 插件 → 从文件安装**，选择
+`publish/io.github.cs4375.notes-explorer.jpl`，然后重启 Joplin。
+入口：**工具 → Notes Explorer**，或工具栏上的指南针按钮。
+
+## 隔离环境验证（重要）
+
+自动化/手工验证请**始终使用独立 profile**，不要使用默认 profile：
+
+```bash
+# 1) 建一个空 profile 目录，放入插件
+mkdir -p /tmp/ne-test/plugins/io.github.cs4375.notes-explorer
+tar xf publish/io.github.cs4375.notes-explorer.jpl -C /tmp/ne-test/plugins/io.github.cs4375.notes-explorer
+
+# 2) 写入 settings.json（把面板放进布局；只用该临时 profile 自己的数据库）
+cat > /tmp/ne-test/settings.json <<'JSON'
+{
+  "locale": "zh_CN",
+  "sync.target": 0,
+  "ui.layout": {
+    "key": "root", "visible": true,
+    "children": [
+      {"key": "sideBar", "width": 220, "visible": true},
+      {"key": "noteList", "width": 280, "visible": true},
+      {"key": "editor", "flexible": true, "visible": true},
+      {"key": "plugin-view-io.github.cs4375.notes-explorer-notes-explorer", "width": 360, "visible": true}
+    ]
+  }
+}
+JSON
+
+# 3) 用独立 profile + 独立实例启动（会创建自己的空数据库，不会读取默认 profile 的数据）
+APPIMAGELAUNCHER_DISABLE=TRUE ~/.joplin/Joplin.AppImage \
+  --profile /tmp/ne-test --alt-instance-id ne-test --no-welcome
+
+# 4) 测试完成后彻底删除
+rm -rf /tmp/ne-test
+```
+
+面板中的 `app.clientReport` 会把「渲染了多少行、当前占位文案」写进该 profile 的
+`log.txt`（搜索 `webview report`），用于无语界面环境下确认面板真的渲染成功。
+
+## 已知限制
+
+- 仅桌面端（`platforms: ["desktop"]`）
+- 同步而来的外部变更只在 `onSyncComplete` 后重建索引（Joplin 没有提供批量变更事件）
+- 标题新增/重命名后会在 2s 内触发一次全量重建（提及匹配依赖全部标题）
+- 图谱显示在面板 Tab 中（设计稿曾计划用 dialog；面板内可用性更好，`views.dialogs` 仍可用于未来独立窗口）
+- 图谱的标签节点来自 Joplin 标签（`note_tags`），暂不支持按标签自定义颜色分组
+- 回收站中「已过期」条目通常会在 Joplin 启动时就被删除，因此可能来不及显示
+- 附件的「未引用」判断基于本插件的链接索引（与 Joplin 的 `note_resources` 可能存在短暂偏差）
+- 大纲高亮当前滚动位置、标题拖拽排序等留待后续
+- 面板标题由插件名决定（Joplin 面板 API 无 `setTitle`），因此坚持单面板 + 内部 Tab
+
+## 路线图
+
+| 里程碑 | 内容 |
+|---|---|
+| M6 | 回收站 / 历史版本管理、附件管理（自动删除策略可视化） |
+
+## 发布 / GitHub
+
+- 仓库已按可公开发布准备（无个人路径、令牌或私有数据；构建产物与依赖已忽略）
+- 设置插件身份：`node scripts/set-identity.mjs --user <your-github-user>`
+- 完整步骤与检查清单：[docs/PUBLISHING.md](./docs/PUBLISHING.md)
+- CI：`.github/workflows/ci.yml`（类型检查 + 单测 + 构建 + 数据安全不变量检查）
+
+## 许可
+
+MIT，见 [LICENSE](./LICENSE)。

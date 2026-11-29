@@ -1,0 +1,274 @@
+/** Types shared by the plugin backend and the panel webview. No Joplin imports here. */
+
+export interface TocSettings {
+	maxLevel: number;
+	hideEmpty: boolean;
+	fallbackScrollToText: boolean;
+}
+
+export interface UiState {
+	activeFeature: string;
+	tocCollapsed: Record<string, string[]>;
+	treeExpanded: string[];
+}
+
+export interface AppSettings {
+	toc: TocSettings;
+	backlinks: BacklinksSettings;
+	mentions: MentionsSettings;
+	graph: GraphSettings;
+	tree: TreeSettings;
+	ui: UiState;
+}
+
+export interface MentionsSettings {
+	enabled: boolean;
+	minTitleLength: number;
+	aliases: Record<string, string[]>;
+}
+
+export interface GraphSettings {
+	defaultDepth: number;
+	maxNodes: number;
+	includeOrphans: boolean;
+	includeTags: boolean;
+	includeResources: boolean;
+}
+
+export interface TreeSettings {
+	autoRevealOnOpen: boolean;
+}
+
+export interface FolderInfo {
+	id: string;
+	title: string;
+	parentId: string;
+}
+
+export interface TreeNote {
+	id: string;
+	title: string;
+	parentId: string;
+	isTodo: boolean;
+	todoCompleted: boolean;
+	updatedTime: number;
+}
+
+export interface NotebookTreeState {
+	folders: FolderInfo[];
+}
+
+export interface TreeNotesPage {
+	notes: TreeNote[];
+	hasMore: boolean;
+	page: number;
+}
+
+export interface TreeRevealResult {
+	folderId: string;
+	ancestors: string[];
+}
+
+export interface OutlineHeading {
+	level: number;
+	text: string;
+	rawText: string;
+	line: number;
+	slug: string;
+	deduped: boolean;
+	occurrences: number;
+}
+
+export interface OutlineState {
+	noteId: string | null;
+	noteTitle: string;
+	headings: OutlineHeading[];
+	maxLevel: number;
+	truncated: boolean;
+	encrypted: boolean;
+}
+
+export interface FeatureDescriptor {
+	id: string;
+	title: string;
+	icon?: string;
+	order: number;
+	/** RPC method used to pull a fresh snapshot for this feature. */
+	stateMethod: string;
+}
+
+export interface BacklinkRef {
+	sourceId: string;
+	sourceTitle: string;
+	sourceFolderPath: string;
+	line: number;
+	label: string;
+	snippet: string;
+	lineText: string;
+	hash?: string;
+	kind: 'markdown' | 'auto' | 'reference';
+	updatedTime: number;
+}
+
+export interface OutgoingLink {
+	targetId: string;
+	title: string;
+	exists: boolean;
+	hash?: string;
+	count: number;
+}
+
+export interface UnresolvedLink {
+	targetId: string;
+	label: string;
+	count: number;
+}
+
+export interface IndexStats {
+	notes: number;
+	links: number;
+	unresolved: number;
+	state: 'idle' | 'indexing' | 'ready' | 'error';
+	indexed: number;
+	lastBuiltAt: number;
+	error?: string;
+}
+
+export interface MentionRef {
+	sourceId: string;
+	sourceTitle: string;
+	sourceFolderPath: string;
+	line: number;
+	matchedText: string;
+	snippet: string;
+	lineText: string;
+	updatedTime: number;
+}
+
+export type GraphNodeType = 'note' | 'tag' | 'resource';
+
+export interface GraphNode {
+	id: string;
+	title: string;
+	folderId: string;
+	degree: number;
+	type: GraphNodeType;
+}
+
+export interface GraphEdge {
+	source: string;
+	target: string;
+	/** True when both directions exist (A→B and B→A). */
+	bidirectional: boolean;
+}
+
+export type GraphDirection = 'both' | 'outgoing' | 'incoming';
+
+export interface GraphData {
+	nodes: GraphNode[];
+	edges: GraphEdge[];
+	truncated: boolean;
+	totalNodes: number;
+}
+
+export interface GraphState {
+	depth: number | 'all';
+	rootId: string | null;
+	includeOrphans: boolean;
+	includeTags: boolean;
+	includeResources: boolean;
+	direction: GraphDirection;
+	stats: IndexStats;
+	data: GraphData;
+}
+
+export interface BacklinksState {
+	noteId: string | null;
+	noteTitle: string;
+	noteFolderPath: string;
+	backlinks: BacklinkRef[];
+	backlinksTruncated: boolean;
+	outgoing: OutgoingLink[];
+	unresolved: UnresolvedLink[];
+	mentions: MentionRef[];
+	mentionsTruncated: boolean;
+	stats: IndexStats;
+}
+
+export interface TrashNote {
+	id: string;
+	title: string;
+	parentId: string;
+	folderTitle: string;
+	deletedTime: number;
+	updatedTime: number;
+	purgeAt: number | null;
+	expired: boolean;
+}
+
+export interface TrashPolicy {
+	autoDeletionEnabled: boolean;
+	ttlDays: number;
+	revisionsEnabled: boolean;
+	revisionTtlDays: number;
+}
+
+export interface RevisionInfo {
+	id: string;
+	updatedTime: number;
+	expiresAt: number;
+}
+
+export interface TrashState {
+	notes: TrashNote[];
+	policy: TrashPolicy;
+	revisionsNoteId: string | null;
+	revisionsNoteTitle: string;
+	revisions: RevisionInfo[];
+}
+
+export interface ResourceItem {
+	id: string;
+	title: string;
+	mime: string;
+	size: number;
+	updatedTime: number;
+	usedCount: number;
+	unused: boolean;
+	usedBy: { id: string; title: string }[];
+}
+
+export interface ResourcesState {
+	items: ResourceItem[];
+	policy: { orphanTtlDays: number };
+	stats: { count: number; totalSize: number; unusedCount: number; unusedSize: number };
+	truncated: boolean;
+}
+
+export interface IndexStatus {
+	state: IndexStats['state'];
+	indexed: number;
+	notes: number;
+	links: number;
+	unresolved: number;
+	lastBuiltAt: number;
+	error?: string;
+}
+
+export interface BacklinksSettings {
+	includeSelf: boolean;
+	contextLength: number;
+}
+
+export interface IndexSettings {
+	persist: boolean;
+	autoRebuildOnSync: boolean;
+}
+
+export interface BootPayload {
+	pluginVersion: string;
+	features: FeatureDescriptor[];
+	settings: AppSettings;
+	ui: UiState;
+	states: Record<string, unknown>;
+}
