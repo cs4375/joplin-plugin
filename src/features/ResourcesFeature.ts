@@ -38,7 +38,7 @@ export class ResourcesFeature implements Feature {
 	private duplicates: DuplicateScan | null = null;
 	private hashCache = new Map<string, string | null>();
 	private actualSizes = new Map<string, number>();
-	private trashUsage: Map<string, { id: string; title: string }[]> | null = null;
+	private trashUsage: Map<string, { id: string; title: string; purgeAt: number | null }[]> | null = null;
 	private trashUsageAt = 0;
 	private lastRelink: RelinkReport | null = null;
 
@@ -215,16 +215,22 @@ export class ResourcesFeature implements Feature {
 		ctx.broadcast('feature:state', { featureId: this.id, state: await this.buildState(ctx, true) });
 	}
 
-	private async ensureTrashUsage(ctx: FeatureContext): Promise<Map<string, { id: string; title: string }[]>> {
+	private async ensureTrashUsage(ctx: FeatureContext): Promise<Map<string, { id: string; title: string; purgeAt: number | null }[]>> {
 		if (this.trashUsage && Date.now() - this.trashUsageAt < TRASH_USAGE_TTL) return this.trashUsage;
 
-		const usage = new Map<string, { id: string; title: string }[]>();
+		const global = await ctx.adapter.globalValues(['trash.autoDeletionEnabled', 'trash.ttlDays']);
+		const autoDelete = global['trash.autoDeletionEnabled'] !== false;
+		const parsedTrashTtl = Number(global['trash.ttlDays']);
+		const trashTtlDays = Number.isFinite(parsedTrashTtl) ? Math.min(300, Math.max(1, Math.round(parsedTrashTtl))) : 90;
+
+		const usage = new Map<string, { id: string; title: string; purgeAt: number | null }[]>();
 		try {
 			const notes = await ctx.adapter.trashNotesWithBodies();
 			for (const note of notes) {
+				const purgeAt = autoDelete ? note.deletedTime + trashTtlDays * DAY_MS : null;
 				for (const link of parseNoteLinks(note.body)) {
 					const list = usage.get(link.targetId) ?? [];
-					if (!list.some(entry => entry.id === note.id)) list.push({ id: note.id, title: note.title });
+					if (!list.some(entry => entry.id === note.id)) list.push({ id: note.id, title: note.title, purgeAt });
 					usage.set(link.targetId, list);
 				}
 			}
@@ -416,7 +422,7 @@ export class ResourcesFeature implements Feature {
 		const resources = await this.adapter.listResourcesDetailed();
 		const usage = new Map<string, number>();
 		const usedBy = new Map<string, ResourceRef[]>();
-		const trashUsedBy = new Map<string, { id: string; title: string }[]>();
+		const trashUsedBy = new Map<string, { id: string; title: string; purgeAt: number | null }[]>();
 
 		for (const resource of resources) {
 			const refs = index.getIncoming(resource.id).filter(ref => index.hasNote(ref.sourceId));
@@ -460,13 +466,23 @@ export class ResourcesFeature implements Feature {
 			const risk: ResourceRisk = refs.length > 0 ? 'used' : (trashRefs.length > 0 ? 'trash' : 'unused');
 			const cleanupSafe = risk === 'unused';
 
+			// For trash-only attachments the earliest cleanup is when the referencing
+			// trash note is permanently deleted (the resource is then cleaned by the
+			// 4-hourly resource maintenance).
+			const purgeTimes = trashRefs.map(note => note.purgeAt).filter((time): time is number => typeof time === 'number');
+			const earliestTrashPurgeAt = purgeTimes.length > 0 ? Math.min(...purgeTimes) : null;
+
+			const earliestCleanupAt = risk === 'unused'
+				? item.updatedTime + orphanTtlDays * DAY_MS
+				: (risk === 'trash' ? earliestTrashPurgeAt : null);
+
 			return {
 				...item,
 				usedBy: refs,
 				trashUsedBy: trashRefs,
 				risk,
 				cleanupSafe,
-				earliestCleanupAt: cleanupSafe ? item.updatedTime + orphanTtlDays * DAY_MS : null,
+				earliestCleanupAt,
 				duplicateCount: duplicateCounts.get(item.id) ?? 0,
 			};
 		});

@@ -1,4 +1,4 @@
-import { TrashState } from '../../shared/types';
+import { RevisionInfo, TrashNote, TrashState } from '../../shared/types';
 import { DAY_MS, daysLeft, formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
@@ -22,6 +22,8 @@ export class TrashView implements View {
 	private openPreviewId: string | null = null;
 	private footerEl!: HTMLElement;
 	private statsEl!: HTMLElement;
+	private trashSort = 'deleted-desc';
+	private historySort = 'updated-desc';
 
 	attach(container: HTMLElement, ctx: ViewContext): void {
 		this.ctx = ctx;
@@ -34,6 +36,21 @@ export class TrashView implements View {
 			text: '↻',
 			onClick: () => { void this.reload(); },
 		});
+
+		const trashSortSelect = h('select', { class: 'ne-select ne-select-small', 'aria-label': '回收站排序' },
+			h('option', { value: 'deleted-desc', text: '删除时间 ↓' }),
+			h('option', { value: 'deleted-asc', text: '删除时间 ↑' }),
+			h('option', { value: 'purge-asc', text: '到期时间 ↑' }),
+			h('option', { value: 'purge-desc', text: '到期时间 ↓' }),
+			h('option', { value: 'title', text: '标题 A→Z' }),
+		) as HTMLSelectElement;
+		trashSortSelect.value = this.trashSort;
+
+		const historySortSelect = h('select', { class: 'ne-select ne-select-small', 'aria-label': '历史排序' },
+			h('option', { value: 'updated-desc', text: '版本时间 ↓' }),
+			h('option', { value: 'updated-asc', text: '版本时间 ↑' }),
+		) as HTMLSelectElement;
+		historySortSelect.value = this.historySort;
 
 		const emptyButton = h('button', {
 			class: 'ne-btn ne-btn-danger',
@@ -51,17 +68,51 @@ export class TrashView implements View {
 		container.append(
 			h('div', { class: 'ne-view ne-trash' },
 				h('div', { class: 'ne-toolbar' }, this.statsEl, refreshButton, emptyButton),
+				h('div', { class: 'ne-toolbar ne-toolbar-secondary' },
+					h('span', { class: 'ne-row-meta', text: '回收站' }),
+					trashSortSelect,
+					h('span', { class: 'ne-row-meta', text: '历史' }),
+					historySortSelect,
+				),
 				this.listEl,
 				this.emptyEl,
 				this.footerEl,
 			),
 		);
+
+		trashSortSelect.addEventListener('change', () => {
+			this.trashSort = trashSortSelect.value;
+			this.render();
+		});
+		historySortSelect.addEventListener('change', () => {
+			this.historySort = historySortSelect.value;
+			this.render();
+		});
 	}
 
 	update(state: unknown, meta: ViewMeta): void {
 		this.state = (state as TrashState) ?? EMPTY_STATE;
 		this.meta = meta;
 		this.render();
+	}
+
+	private sortedTrashNotes(): TrashNote[] {
+		const notes = this.state.notes.slice();
+		switch (this.trashSort) {
+			case 'deleted-asc': return notes.sort((a, b) => a.deletedTime - b.deletedTime);
+			case 'purge-asc': return notes.sort((a, b) => (a.purgeAt ?? Infinity) - (b.purgeAt ?? Infinity));
+			case 'purge-desc': return notes.sort((a, b) => (b.purgeAt ?? -Infinity) - (a.purgeAt ?? -Infinity));
+			case 'title': return notes.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+			default: return notes.sort((a, b) => b.deletedTime - a.deletedTime);
+		}
+	}
+
+	private sortedRevisions(): { revision: RevisionInfo; reverseIndex: number }[] {
+		// The backend returns revisions newest-first; `reverseIndex` must refer to that order.
+		const entries = this.state.revisions.map((revision, reverseIndex) => ({ revision, reverseIndex }));
+		return this.historySort === 'updated-asc'
+			? entries.sort((a, b) => a.revision.updatedTime - b.revision.updatedTime)
+			: entries.sort((a, b) => b.revision.updatedTime - a.revision.updatedTime);
 	}
 
 	private async reload(): Promise<void> {
@@ -189,10 +240,11 @@ export class TrashView implements View {
 		const state = this.state;
 		const fragment = document.createDocumentFragment();
 
+		const trashNotes = this.sortedTrashNotes();
 		fragment.append(this.renderSection(
 			`回收站`,
 			state.notes.length,
-			state.notes.map(note => this.renderTrashRow(note)),
+			trashNotes.map(note => this.renderTrashRow(note)),
 			'回收站是空的',
 		));
 
@@ -208,7 +260,7 @@ export class TrashView implements View {
 			fragment.append(this.renderSection(
 				`历史 · ${state.revisionsNoteTitle}`,
 				state.revisions.length,
-				state.revisions.map((revision, index) => this.renderRevisionRow(revision, index, state.revisionsNoteId as string)),
+				this.sortedRevisions().map(entry => this.renderRevisionRow(entry.revision, entry.reverseIndex, state.revisionsNoteId as string)),
 				'当前笔记还没有历史版本',
 				headerExtra,
 			));

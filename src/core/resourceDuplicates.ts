@@ -8,7 +8,7 @@ export interface DuplicateCandidate {
 	updatedTime: number;
 	hash: string | null;
 	usedBy?: ResourceRef[];
-	trashUsedBy?: { id: string; title: string }[];
+	trashUsedBy?: { id: string; title: string; purgeAt: number | null }[];
 }
 
 /**
@@ -43,10 +43,16 @@ export function groupDuplicates(candidates: DuplicateCandidate[], scannedAt = Da
 			const usedBy = entry.usedBy ?? [];
 			const trashUsedBy = entry.trashUsedBy ?? [];
 			const safeToDelete = entry.usedCount === 0 && trashUsedBy.length === 0;
+			const purgeTimes = trashUsedBy.map(note => note.purgeAt).filter((time): time is number => typeof time === 'number');
+			const earliestTrashPurgeAt = purgeTimes.length > 0 ? Math.min(...purgeTimes) : null;
 
 			let reason = '未被任何笔记引用';
 			if (entry.usedCount > 0) reason = `仍被 ${new Set(usedBy.map(ref => ref.id)).size || entry.usedCount} 篇笔记引用`;
-			else if (trashUsedBy.length > 0) reason = `仅被 ${trashUsedBy.length} 篇回收站笔记引用`;
+			else if (trashUsedBy.length > 0) {
+				reason = earliestTrashPurgeAt
+					? `仅被 ${trashUsedBy.length} 篇回收站笔记引用（最早随笔记于该时间删除）`
+					: `仅被 ${trashUsedBy.length} 篇回收站笔记引用（回收站不会自动删除）`;
+			}
 
 			return {
 				id: entry.id,
@@ -57,6 +63,7 @@ export function groupDuplicates(candidates: DuplicateCandidate[], scannedAt = Da
 				updatedTime: entry.updatedTime,
 				usedBy,
 				trashUsedBy,
+				earliestTrashPurgeAt,
 				safeToDelete,
 				reason,
 			};

@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.2] - 2026-11-29
+
+### Added
+
+- 回收站排序：删除时间 ↓/↑、到期时间 ↑/↓、标题 A→Z；历史排序：版本时间 ↓/↑
+- 附件页显示回收站笔记的永久删除时间，以及附件在笔记删除后的最早清理时间
+
 ## [0.7.1] - 2026-11-29
 
 ### Added

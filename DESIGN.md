@@ -459,6 +459,7 @@ type TreeNode =
 ### 5.8 回收站与历史（M6）
 
 - 回收站列表：标题、原笔记本、删除时间、**到期时间与剩余天数**（过期标红）、恢复 / 永久删除
+- **排序**（纯前端）：回收站按删除时间/到期时间/标题；历史按版本时间
 - **直接查看**：
   - 标题点击 → 面板内只读预览（`trash.preview`：`GET /notes/:id?include_deleted=1`，截断 4000 字符）
   - 👁 → `openItem(':/<id>')` 在 Joplin 中打开（可配合大纲查看，反链显示「回收站」提示）
@@ -484,7 +485,11 @@ type TreeNode =
     `:/oldId`、`joplin://oldId`；`PUT /notes/:id { body }` 属于显式管理写入；
   - 结果写入 `ResourcesState.lastRelink` 并在面板顶部展示报告：
     旧→新、笔记数/引用处数、每篇笔记的行号与 `- 修改前 / + 修改后` 逐行对比、失败数
-- **清理时间**：used/trash → 不会自动清理；unused → 显示 `updated_time + TTL` 的**最早**清理时间
+- **清理时间**：
+  - used → 不会自动清理
+  - trash → **不会立即清理**：先等关联笔记到期被永久删除（`trash.ttlDays`），附件随后由资源维护
+    （启动 + 每 4 小时）按 TTL 删除；显示每篇回收站笔记的删除时间与附件最早清理时间
+  - unused → 显示 `updated_time + TTL` 的**最早**清理时间
   （`note_resources.last_seen_time` 未通过 API 暴露，UI 标注为「最早」）
 - 过滤器：全部 / 未引用 / 已引用 / 回收站引用 / 重复；删除后触发链接索引重建
 
@@ -698,6 +703,7 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
 | 回收站 | `trash.ttlDays`（默认 90，1–300） | 启动时一次 + 每 18 小时 | `deleted_time` 超期 → 永久删除；回收站中的**空笔记本**顺带删除；受 `trash.autoDeletionEnabled` 控制 |
 | 历史版本 | `revisionService.ttlDays`（默认 90） | 启动后约 4 秒 + 每 10 分钟 | `item_updated_time` 超期 → 旧版本先合并为基线再删除；受 `revisionService.enabled` 控制 |
 | 未引用附件 | 同 `revisionService.ttlDays`（默认 90） | 启动后约 30 秒 + 每 4 小时 | `note_resources` 无关联且 `last_seen_time` 超期 → 删除；被引用的附件永不自动删除；API 不暴露 `last_seen_time`，面板显示最早可能时间 |
+| 回收站中的附件 | 先随笔记回收站期限（默认 90 天） | 笔记被永久删除后，下一次资源维护 | 笔记删除 → 附件失去关联 → 按附件 TTL 清理；因此**不会与笔记同时删除**，面板显示两段时间 |
 
 面板在每一条数据上展示到期时间/剩余天数，并在底部展示上述策略；插件**不修改**这些设置，
 也不代替 Joplin 执行清理（「清空回收站」「清理未引用」都是用户显式操作）。
