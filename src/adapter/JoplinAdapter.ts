@@ -403,6 +403,15 @@ export class JoplinAdapter {
 		return output;
 	}
 
+	async resourcePath(resourceId: string): Promise<string | null> {
+		try {
+			const filePath = await joplin.data.resourcePath(resourceId);
+			return typeof filePath === 'string' && filePath ? filePath : null;
+		} catch {
+			return null;
+		}
+	}
+
 	async deleteResource(resourceId: string): Promise<void> {
 		await joplin.data.delete(['resources', resourceId]);
 	}

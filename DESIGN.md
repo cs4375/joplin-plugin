@@ -1,6 +1,6 @@
 # Joplin Notes Explorer 插件设计文档
 
-> 状态：**M0–M6 已实现**（v0.6.0）；本文档持续更新，§11 记录实现备注
+> 状态：**M0–M6 已实现**（v0.7.0）；本文档持续更新，§11 记录实现备注
 > 目标运行环境：**仅 Joplin Desktop ≥ 3.7**（开发环境 3.7.x；`platforms: ["desktop"]`，移动端不在范围内）
 > 定位：一个可扩展的「笔记导航 / 关系浏览 / 数据治理」面板。已交付：**笔记大纲**、**双向链接（含未链接提及）**、**笔记本目录树**、**图谱**、**回收站 / 历史**、**附件管理**。
 > 需求确认：
@@ -463,12 +463,17 @@ type TreeNode =
 - 历史：当前笔记的版本列表 + 保留期，支持恢复某版本、删除单版本、删除全部历史
 - 底部常驻策略说明，避免用户误以为插件在自行清理
 
-### 5.9 附件管理（M6）
+### 5.9 附件管理（M6 + v0.7.0）
 
 - 列表：大小 / 类型 / 更新时间 / 被引用次数 / 引用它的笔记（可跳转）
-- 统计：总数、总大小、未引用数量与占用；筛选「全部 / 未引用 / 已引用」+ 关键字
+- 统计：总数、总大小、未引用数量与占用；筛选「全部 / 未引用 / 已引用 / 重复」+ 关键字
+- **重复检测**：通过 `joplin.data.resourcePath()` 取得磁盘文件，**按实际文件大小预筛**（不依赖 DB 的 size），
+  再流式读取内容计算 SHA-256 分组；缺失或 >128MB 的文件计入 skipped；
+  「清理重复」每组保留一个，只删除未被引用的副本（避免打断引用）
+- **清理时间**：已引用 → 不会自动清理；未引用 → 显示 `updated_time + TTL` 的**最早**清理时间
+  （Joplin 内部 `note_resources.last_seen_time` 未通过 API 暴露，UI 已明确标注为「最早」）
 - 「清理未引用」批量删除（确认）；单个删除（确认）；删除后触发链接索引重建
-- 底部说明 Joplin 的自动清理策略（90 天 / 每 4 小时）
+- 底部说明 Joplin 的自动清理策略（默认 90 天 / 每 4 小时）
 
 ### 5.10 后续可扩展功能（不在上述里程碑范围）
 
@@ -649,7 +654,7 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
 |---|---|---|---|
 | 回收站 | `trash.ttlDays`（默认 90，1–300） | 启动时一次 + 每 18 小时 | `deleted_time` 超期 → 永久删除；回收站中的**空笔记本**顺带删除；受 `trash.autoDeletionEnabled` 控制 |
 | 历史版本 | `revisionService.ttlDays`（默认 90） | 启动后约 4 秒 + 每 10 分钟 | `item_updated_time` 超期 → 旧版本先合并为基线再删除；受 `revisionService.enabled` 控制 |
-| 未引用附件 | 同 `revisionService.ttlDays`（默认 90） | 启动后约 30 秒 + 每 4 小时 | `note_resources` 无关联且 `last_seen_time` 超期 → 删除；被引用的附件永不自动删除 |
+| 未引用附件 | 同 `revisionService.ttlDays`（默认 90） | 启动后约 30 秒 + 每 4 小时 | `note_resources` 无关联且 `last_seen_time` 超期 → 删除；被引用的附件永不自动删除；API 不暴露 `last_seen_time`，面板显示最早可能时间 |
 
 面板在每一条数据上展示到期时间/剩余天数，并在底部展示上述策略；插件**不修改**这些设置，
 也不代替 Joplin 执行清理（「清空回收站」「清理未引用」都是用户显式操作）。
@@ -758,4 +763,4 @@ grep -rn "setText\|insertText\|replaceSelection" src/           # 期望：无�
    `src/core/{slug,OutlineBuilder,markdownScan,LinkParser,LinkIndex,LinkIndexer,NotebookTree,MentionMatcher,MentionScanner,GraphBuilder,snippet,retention,resourceSummary}.ts`、
    `src/features/{Feature,registry,TocFeature,BacklinksFeature,NotebookTreeFeature,GraphFeature,TrashFeature,ResourcesFeature}.ts`、
    `src/persistence/IndexStore.ts`、`src/panel/{PanelManager,protocol}.ts`、
-   `src/webview/**`、`test/{outline,linkParser,linkIndex,notebookTree,mentions,graph,retention}.test.ts`（69 个用例）。
+   `src/webview/**`、`test/{outline,linkParser,linkIndex,notebookTree,mentions,graph,retention,resources}.test.ts`（75 个用例）。

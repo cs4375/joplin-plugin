@@ -47,7 +47,7 @@ node scripts/set-identity.mjs --user <your-github-user> \
 ```bash
 npm ci
 npm run typecheck
-npm test            # node:test，69 个用例
+npm test            # node:test，75 个用例
 npm run dist        # 产出 publish/<pluginId>.jpl 与 .json
 ```
 
