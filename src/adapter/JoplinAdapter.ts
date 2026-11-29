@@ -320,6 +320,27 @@ export class JoplinAdapter {
 		return output.sort((a, b) => b.deletedTime - a.deletedTime);
 	}
 
+	/** Reads a (possibly trashed) note for the read-only preview. */
+	async notePreview(noteId: string): Promise<{ id: string; title: string; body: string; truncated: boolean; deletedTime: number } | null> {
+		try {
+			const result = await joplin.data.get(['notes', noteId], {
+				fields: ['id', 'title', 'body', 'deleted_time'],
+				include_deleted: '1',
+			});
+			if (!result || typeof result.id !== 'string') return null;
+			const body = typeof result.body === 'string' ? result.body : '';
+			return {
+				id: result.id,
+				title: typeof result.title === 'string' ? result.title : '',
+				body: body.slice(0, 4000),
+				truncated: body.length > 4000,
+				deletedTime: typeof result.deleted_time === 'number' ? result.deleted_time : 0,
+			};
+		} catch {
+			return null;
+		}
+	}
+
 	async restoreNote(noteId: string): Promise<void> {
 		await joplin.data.put(['notes', noteId], null, { deleted_time: 0 });
 	}

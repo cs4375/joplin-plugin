@@ -685,3 +685,41 @@ body {
 	padding: 1px 6px;
 	font-size: 0.82em;
 }
+
+/* Trash preview */
+
+.ne-trash-title {
+	font-weight: 500;
+	color: var(--ne-color);
+	text-decoration: none;
+	text-align: left;
+}
+
+.ne-trash-title:hover {
+	text-decoration: underline;
+}
+
+.ne-preview-wrap {
+	margin-top: 4px;
+	width: 100%;
+}
+
+.ne-preview {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 220px;
+	overflow: auto;
+	margin: 0;
+	padding: 6px 8px;
+	border-radius: 3px;
+	background: var(--ne-hover);
+	color: var(--ne-color);
+	font-family: var(--joplin-monospace-font-family, monospace);
+	font-size: 0.82em;
+	line-height: 1.45;
+}
+
+.ne-preview-loading {
+	color: var(--ne-faded);
+	font-family: inherit;
+}
