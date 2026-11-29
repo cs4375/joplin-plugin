@@ -17,7 +17,7 @@ import { IndexStore } from './persistence/IndexStore';
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.4';
+const PLUGIN_VERSION = '0.7.5';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
