@@ -625,3 +625,15 @@ body {
 .ne-resources .ne-toolbar-secondary {
 	row-gap: 6px;
 }
+
+/* Popout window button */
+
+.ne-tab-action {
+	margin-left: auto;
+	font-size: 1.1em;
+	line-height: 1;
+}
+
+.ne-popout .ne-tab-action {
+	display: none;
+}

@@ -1,6 +1,7 @@
 import { AppSettings, BacklinksState, BootPayload, FeatureDescriptor, IndexStatus } from '../shared/types';
 import { boot, onEvent, request, saveUiState } from './api';
 import { h } from './render';
+import { installPopoutBridge, openPopout } from './popout';
 import { View, ViewContext, ViewMeta, createView } from './views/registry';
 
 interface PendingEvent {
@@ -35,6 +36,7 @@ export class Shell {
 
 	async start(): Promise<void> {
 		this.renderSkeleton();
+		installPopoutBridge();
 
 		// Subscribe before boot: events emitted while booting are buffered here.
 		onEvent((topic, payload) => {
@@ -170,6 +172,15 @@ export class Shell {
 			this.tabs.set(feature.id, tab);
 			this.tabBar.append(tab);
 		}
+
+		this.tabBar.append(h('button', {
+			class: 'ne-tab ne-tab-action',
+			type: 'button',
+			title: '在独立窗口打开',
+			'aria-label': '在独立窗口打开',
+			text: '⧉',
+			onClick: () => openPopout(),
+		}));
 	}
 
 	private viewContext(): ViewContext {
