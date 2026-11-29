@@ -279,7 +279,12 @@ rm -rf /tmp/ne-test
 - 仓库已按可公开发布准备（无个人路径、令牌或私有数据；构建产物与依赖已忽略）
 - 设置插件身份：`node scripts/set-identity.mjs --user <your-github-user>`
 - 完整步骤与检查清单：[docs/PUBLISHING.md](./docs/PUBLISHING.md)
-- CI：`.github/workflows/ci.yml`（类型检查 + 单测 + 构建 + 数据安全不变量检查）
+- CI：`.github/workflows/ci.yml`（版本一致性 + 类型检查 + 单测 + 构建 + 数据安全不变量检查）
+- 自动 Release：推送 `v*` 标签触发 `.github/workflows/release.yml`
+  （版本校验 → 测试 → 构建 → 创建 GitHub Release 附件 → 可选 npm 发布）
+  ```bash
+  git tag v0.6.0 && git push origin v0.6.0
+  ```
 - 主分支保护（必须 PR）：见 [docs/BRANCH_PROTECTION.md](./docs/BRANCH_PROTECTION.md)
 
 ## 许可

@@ -92,6 +92,31 @@ npm publish
 - `keywords` 包含 `joplin-plugin`
 - `files: ["publish"]`（只发布 `.jpl` 与 `.json`）
 
+## 5.1 自动发布（GitHub Actions）
+
+推送 `v*` 标签即可自动发布（`.github/workflows/release.yml`）：
+
+```bash
+git tag v0.6.0
+git push origin v0.6.0
+```
+
+工作流会：
+
+1. 校验 `tag` / `src/manifest.json` / `package.json` / `src/index.ts` 版本一致；
+2. 运行 typecheck 与单测；
+3. 构建 `publish/`；
+4. 创建 GitHub Release，并上传 `<pluginId>.jpl` 与 `<pluginId>.json`；
+5. 若配置了 `NPM_TOKEN` secret，则同时 `npm publish --access public --provenance`。
+
+**可选 secret**：仓库 Settings → Secrets and variables → Actions → New repository secret
+
+| 名称 | 用途 | 权限 |
+|---|---|---|
+| `NPM_TOKEN` | 自动发布到 npm | npm Automation token（或 Granular token: Read and write packages） |
+
+未配置时只创建 GitHub Release，不影响流程。
+
 ## 6. 提交到 Joplin 官方插件仓库
 
 1. 在 `laurent22/joplin` 的 `packages/default-plugins` 之外，向 [joplin/plugins](https://github.com/joplin/plugins) 提交 PR；
