@@ -533,6 +533,11 @@ type TreeNode =
   6. 广播 `ui:reload` → Shell **就地重启**（销毁视图、重新 boot）
 - 注意：不能用 `window.location.reload()`：Joplin 动态注入的脚本不会重新注入，面板会变空白；
   必须在同一 JS 上下文里重建 Shell（`onEvent` 返回取消订阅函数，重启前解绑）
+- **影响范围仅限插件自身**：
+  - 写入：`plugin-<pluginId>.*` 设置（Joplin 会自动加命名空间）、`plugin-data/<pluginId>/index.v1.json`、
+    面板/弹窗 UI 状态、内存缓存
+  - 不触碰：笔记/笔记本/标签/附件、数据库结构、Joplin 全局设置（`ui.layout` 等）、其它插件
+  - 重建索引只调用 `GET /notes`，诊断日志 `notes-explorer.log` 不删除
 
 ### 5.12 进度与取消（v0.7.3）
 
