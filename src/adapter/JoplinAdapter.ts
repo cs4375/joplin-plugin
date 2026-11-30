@@ -31,6 +31,7 @@ export interface FolderRecord {
 	title: string;
 	parentId: string;
 	deletedTime: number;
+	updatedTime: number;
 }
 
 export interface JumpTarget {
@@ -160,7 +161,7 @@ export class JoplinAdapter {
 			const result = await joplin.data.get(['folders'], {
 				page,
 				limit: 100,
-				fields: ['id', 'title', 'parent_id', 'deleted_time'],
+				fields: ['id', 'title', 'parent_id', 'deleted_time', 'updated_time'],
 				...(includeDeleted ? { include_deleted: '1' } : {}),
 			});
 			const items = Array.isArray(result?.items) ? result.items : [];
@@ -171,6 +172,7 @@ export class JoplinAdapter {
 					title: typeof item.title === 'string' ? item.title : '',
 					parentId: typeof item.parent_id === 'string' ? item.parent_id : '',
 					deletedTime: typeof item.deleted_time === 'number' ? item.deleted_time : 0,
+					updatedTime: typeof item.updated_time === 'number' ? item.updated_time : 0,
 				});
 			}
 			const hasMore = typeof result?.has_more === 'boolean' ? result.has_more : items.length >= 100;
@@ -181,6 +183,34 @@ export class JoplinAdapter {
 
 	async listTags(): Promise<{ id: string; title: string }[]> {
 		return this.listSimple('tags', ['id', 'title']);
+	}
+
+	/** Tags with update times, used by sync history. */
+	async listTagsDetailed(): Promise<{ id: string; title: string; updatedTime: number }[]> {
+		const output: { id: string; title: string; updatedTime: number }[] = [];
+
+		for (let page = 1; page <= 100; page++) {
+			const result = await joplin.data.get(['tags'], {
+				page,
+				limit: 100,
+				fields: ['id', 'title', 'updated_time'],
+			});
+
+			const items = Array.isArray(result?.items) ? result.items : [];
+			for (const item of items) {
+				if (typeof item?.id !== 'string') continue;
+				output.push({
+					id: item.id,
+					title: typeof item.title === 'string' ? item.title : '',
+					updatedTime: typeof item.updated_time === 'number' ? item.updated_time : 0,
+				});
+			}
+
+			const hasMore = typeof result?.has_more === 'boolean' ? result.has_more : items.length >= 100;
+			if (!hasMore) break;
+		}
+
+		return output;
 	}
 
 	async listResources(): Promise<{ id: string; title: string }[]> {

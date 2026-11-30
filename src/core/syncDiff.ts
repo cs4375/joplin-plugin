@@ -1,25 +1,27 @@
-import { SyncChangeKind, SyncSessionCounts } from '../shared/types';
+import { SyncChangeKind, SyncEntityCounts } from '../shared/types';
 
-export interface NoteSnapshotEntry {
+export interface SyncEntitySnapshotEntry {
 	id: string;
 	title: string;
 	parentId: string;
 	updatedTime: number;
 	deletedTime: number;
+	/** Free-form detail captured at snapshot time (resource mime/size, etc.). */
+	detail: string;
 }
 
-export interface SyncDiffChange extends NoteSnapshotEntry {
+export interface SyncEntityDiffChange extends SyncEntitySnapshotEntry {
 	kind: SyncChangeKind;
 }
 
-export interface SyncDiffResult {
-	counts: SyncSessionCounts;
-	changes: SyncDiffChange[];
+export interface SyncEntityDiffResult {
+	counts: SyncEntityCounts;
+	changes: SyncEntityDiffChange[];
 	truncated: boolean;
 	baselineMissing: boolean;
 }
 
-const emptyCounts = (): SyncSessionCounts => ({
+export const emptyEntityCounts = (): SyncEntityCounts => ({
 	created: 0,
 	updated: 0,
 	trashed: 0,
@@ -28,59 +30,60 @@ const emptyCounts = (): SyncSessionCounts => ({
 });
 
 /**
- * Compares the note metadata before and after a sync.
+ * Compares one entity type before and after a sync.
  *
- * `previous === null` means no usable baseline (first run / snapshot missing):
- * the result is intentionally empty instead of reporting every note as created.
- * Changes are sorted newest-first and capped so the persisted history stays small.
+ * `previous === null` means no usable baseline for that entity type: the result
+ * is intentionally empty instead of reporting every entity as created.
+ * Changes are sorted newest-first and capped so persisted history stays small.
  */
-export function diffNoteSnapshots(
-	previous: NoteSnapshotEntry[] | null,
-	current: NoteSnapshotEntry[],
+export function diffEntitySnapshots(
+	previous: SyncEntitySnapshotEntry[] | null,
+	current: SyncEntitySnapshotEntry[],
 	maxChanges = 200,
-): SyncDiffResult {
-	const counts = emptyCounts();
+): SyncEntityDiffResult {
+	const counts = emptyEntityCounts();
 	if (previous === null) {
 		return { counts, changes: [], truncated: false, baselineMissing: true };
 	}
 
-	const previousById = new Map(previous.map(note => [note.id, note]));
-	const currentById = new Map(current.map(note => [note.id, note]));
-	const changes: SyncDiffChange[] = [];
+	const previousById = new Map(previous.map(entry => [entry.id, entry]));
+	const currentById = new Map(current.map(entry => [entry.id, entry]));
+	const changes: SyncEntityDiffChange[] = [];
 
-	const add = (note: NoteSnapshotEntry, kind: SyncChangeKind): void => {
+	const add = (entry: SyncEntitySnapshotEntry, kind: SyncChangeKind): void => {
 		counts[kind] += 1;
-		changes.push({ ...note, kind });
+		changes.push({ ...entry, kind });
 	};
 
-	for (const note of current) {
-		const before = previousById.get(note.id);
+	for (const entry of current) {
+		const before = previousById.get(entry.id);
 		if (!before) {
-			add(note, 'created');
+			add(entry, 'created');
 			continue;
 		}
 
-		if (before.deletedTime <= 0 && note.deletedTime > 0) {
-			add(note, 'trashed');
+		if (before.deletedTime <= 0 && entry.deletedTime > 0) {
+			add(entry, 'trashed');
 			continue;
 		}
 
-		if (before.deletedTime > 0 && note.deletedTime <= 0) {
-			add(note, 'restored');
+		if (before.deletedTime > 0 && entry.deletedTime <= 0) {
+			add(entry, 'restored');
 			continue;
 		}
 
 		if (
-			before.updatedTime !== note.updatedTime
-			|| before.title !== note.title
-			|| before.parentId !== note.parentId
+			before.updatedTime !== entry.updatedTime
+			|| before.title !== entry.title
+			|| before.parentId !== entry.parentId
+			|| before.detail !== entry.detail
 		) {
-			add(note, 'updated');
+			add(entry, 'updated');
 		}
 	}
 
-	for (const note of previous) {
-		if (!currentById.has(note.id)) add(note, 'deleted');
+	for (const entry of previous) {
+		if (!currentById.has(entry.id)) add(entry, 'deleted');
 	}
 
 	changes.sort((a, b) => b.updatedTime - a.updatedTime);

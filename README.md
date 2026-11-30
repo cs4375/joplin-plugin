@@ -1,7 +1,7 @@
 # Notes Explorer（Joplin 插件）
 
 一个可扩展的「笔记导航 / 关系浏览 / 数据治理」侧边面板：**大纲 · 反链 · 目录树 · 图谱 · 回收站 · 附件 · 同步历史**（对标 Obsidian）。
-设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.7.9**。
+设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.7.10**。
 > 仓库中的插件 id 使用占位符 `io.github.cs4375.notes-explorer`；
 > 发布前运行 `node scripts/set-identity.mjs --user <your-github-user>` 替换（见 [docs/PUBLISHING.md](./docs/PUBLISHING.md)）。
 
@@ -139,17 +139,23 @@
 - 过滤器：全部 / 未引用 / 已引用 / 回收站引用 / 重复
 - **折叠**：「重复分组」整段与每个分组均可折叠，方便副本很多时查看
 
-### 同步历史（v0.7.8）
+### 同步历史（v0.7.10）
 
 - **记录范围**：只记录 Notes Explorer 运行期间的同步；Joplin 插件 API 不提供历史同步日志，安装/启动前的同步无法回溯
-- **记录内容**：同步开始/结束时间、耗时、是否有错误、笔记变化计数与变化列表
-- **变化检测**：拿「上一次同步完成后保存的轻量快照」与本次同步完成后的快照对比（`id / 标题 / parent_id / updated_time / deleted_time`，不含正文），因此同步前的本地新增/修改/删除也会计入本次同步历史：
+- **记录内容**：同步开始/结束时间、耗时、是否有错误，以及各类型变化计数与变化列表
+- **检测类型**：笔记、笔记本、标签、附件、历史版本（revisions）
+- **变化检测**：拿「上一次同步完成后保存的轻量快照」与本次同步完成后的快照对比，因此同步前的本地新增/修改/删除也会计入本次同步历史：
   - 新增、更新、移入回收站、从回收站恢复、永久删除
+  - 笔记：标题 / 所属笔记本 / 更新时间 / 回收站状态
+  - 笔记本：标题 / 上级路径 / 更新时间 / 回收站状态
+  - 标签、附件：标题 / 更新时间；附件额外记录类型与大小
+  - 历史版本：版本时间与对应笔记
 - **无法区分来源**：Joplin 不提供变更来源，只显示「自上次同步以来的变化」，不标记为“来自其他设备”
-- **首次基线**：首次运行没有基线时只记录会话，不把所有笔记误判为新增；会话会标记「基线缺失」
+- **基线**：插件启动时自动初始化/补全快照；从 0.7.9 升级时会保留笔记基线并补齐其他类型。若初始化失败，会话会标记「基线缺失」并写明缺失类型
 - **排序 / 筛选**：默认最新同步优先，可切最早优先、变化最多优先、有错误优先；可筛选全部 / 有变化 / 有错误 / 无变化
 - **存储**：最多保留 50 次同步，每次最多 200 条变化；只写插件数据目录，可手动清空同步历史
-- 点击变化条目可直接在 Joplin 中打开对应笔记
+- 点击笔记变化条目可直接在 Joplin 中打开对应笔记
+- **无法列出**：Joplin 内部同步项（设置、master key、sync info 等）未通过插件数据 API 暴露
 
 ### 回收站 / 历史笔记在各功能中的行为
 
@@ -228,7 +234,7 @@
 | 笔记正文 | 不会自动改写 | 无 `editor.setText` / `insertText` / `replaceSelection` |
 | 编辑器操作 | 仅导航与滚动 | `openItem` / `scrollToHash` / `editor.scrollToText` |
 | 重复附件检测 | 只读读取本地附件文件计算哈希，不上传 | `hashFile`（`crypto` + 流式读取） |
-| 同步历史 | 只记录插件运行期间的同步事件与笔记元数据快照，不修改笔记 | 只写 `sync-history.v1.json` / `sync-snapshot.v1.json` |
+| 同步历史 | 只记录插件运行期间的同步事件与实体元数据快照，不修改笔记 | 只写 `sync-history.v2.json` / `sync-snapshot.v2.json` |
 | 管理操作 | 仅显式点击时写入，且需确认 | 见下方「管理类写入」 |
 
 ### 管理类写入（仅显式操作）
@@ -251,8 +257,8 @@
 |---|---|---|
 | `plugin-data/io.github.cs4375.notes-explorer/index.v1.json` | 链接索引缓存：笔记 id/标题、链接与提及的上下文片段（≤300 字符）、标签/附件目录；**不含正文全文** | 设置里关闭 `index.persist`，或直接删除该文件 |
 | `plugin-data/io.github.cs4375.notes-explorer/notes-explorer.log` | 诊断日志：笔记 id、数量、错误信息，不含正文 | 直接删除 |
-| `plugin-data/io.github.cs4375.notes-explorer/sync-history.v1.json` | 同步会话：时间、耗时、是否出错、笔记变化计数与标题/所属笔记本（最多 50 次） | 面板「清空历史」或删除文件 |
-| `plugin-data/io.github.cs4375.notes-explorer/sync-snapshot.v1.json` | 同步基线快照：笔记 id/标题/父笔记本/更新时间/删除时间，不含正文 | 删除文件（下次同步重建） |
+| `plugin-data/io.github.cs4375.notes-explorer/sync-history.v2.json` | 同步会话：时间、耗时、是否出错、各类型（笔记/笔记本/标签/附件/历史版本）变化计数与标题（最多 50 次） | 面板「清空历史」或删除文件 |
+| `plugin-data/io.github.cs4375.notes-explorer/sync-snapshot.v2.json` | 同步基线快照：笔记/笔记本/标签/附件/历史版本的 id、标题、更新时间、删除时间等，不含正文 | 删除文件（下次同步重建） |
 | Joplin 设置 `plugin-io.github.cs4375.notes-explorer.*` | `ui.activeFeature` / `ui.toc.collapsed` / `ui.tree.expanded` | 卸载插件时由 Joplin 清理 |
 
 > 索引缓存**只在本机**，不上传、不联网（插件没有任何网络请求）。
@@ -269,8 +275,8 @@
 | `tmp/plugin_<pluginId>_theme_<n>.css` | 面板 webview 主题样式 | Joplin | 重启时重建 |
 | `plugin-data/<pluginId>/index.v1.json` | 链接/提及索引缓存：笔记 id、标题、链接与提及上下文片段（≤300 字符）、标签/附件目录；**不含正文全文**；超过 32MB 不再写入 | 插件 | 关闭 `index.persist` 或删除文件 |
 | `plugin-data/<pluginId>/notes-explorer.log` | 诊断日志：笔记 id、数量、错误信息；超过 512KB 启动时清空 | 插件 | 删除文件 |
-| `plugin-data/<pluginId>/sync-history.v1.json` | 同步历史：会话时间/耗时/错误标记/变化计数与标题（≤50 次） | 插件 | 面板「清空历史」或删除文件 |
-| `plugin-data/<pluginId>/sync-snapshot.v1.json` | 同步基线：笔记 id/标题/父笔记本/更新时间/删除时间，不含正文；超过 32MB 不再写入 | 插件 | 删除文件（下次同步重建） |
+| `plugin-data/<pluginId>/sync-history.v2.json` | 同步历史：会话时间/耗时/错误标记/各类型变化计数与标题（≤50 次） | 插件 | 面板「清空历史」或删除文件 |
+| `plugin-data/<pluginId>/sync-snapshot.v2.json` | 同步基线：笔记/笔记本/标签/附件/历史版本的元数据，不含正文；超过 32MB 不再写入 | 插件 | 删除文件（下次同步重建） |
 | `database.sqlite` → `settings` 表 | `plugin-<pluginId>.ui.activeFeature`、`.ui.toc.collapsed`、`.ui.tree.expanded` | Joplin（插件请求） | 卸载后可能残留，可忽略 |
 | `settings.json` → `ui.layout` | 面板位置/宽度（Joplin 的界面状态） | Joplin | 调整布局 |
 | `log.txt` / `log-main-process.txt` | Joplin 全局日志（插件生命周期/报错） | Joplin | Joplin 管理 |
@@ -426,6 +432,7 @@ rm -rf /tmp/ne-test
 - 仅桌面端（`platforms: ["desktop"]`）
 - 同步而来的外部变更只在 `onSyncComplete` 后重建索引（Joplin 没有提供批量变更事件）
 - 同步历史只记录插件运行期间的同步，无法回溯插件启动前/安装前的同步；变化包括本地修改与远端同步下来的修改，无法区分来源
+- 同步历史覆盖笔记、笔记本、标签、附件和历史版本；Joplin 内部同步项（设置、master key、sync info）不通过插件数据 API 暴露
 - 同步错误只能知道 `withErrors`，无法获取 Joplin 的具体错误详情
 - 标题新增/重命名后会在 2s 内触发一次全量重建（提及匹配依赖全部标题）
 - 图谱显示在面板 Tab 中（设计稿曾计划用 dialog；面板内可用性更好，`views.dialogs` 仍可用于未来独立窗口）

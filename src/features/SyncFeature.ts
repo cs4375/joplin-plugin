@@ -1,26 +1,46 @@
-import { FolderRecord, JoplinAdapter } from '../adapter/JoplinAdapter';
+import { JoplinAdapter } from '../adapter/JoplinAdapter';
 import { folderPath } from '../core/NotebookTree';
-import { diffNoteSnapshots, NoteSnapshotEntry, SyncDiffChange } from '../core/syncDiff';
+import { diffEntitySnapshots, emptyEntityCounts, SyncEntityDiffChange, SyncEntitySnapshotEntry } from '../core/syncDiff';
+import { formatBytes } from '../core/retention';
 import { Feature, FeatureContext, RpcHandler } from './Feature';
 import { Logger } from '../logger';
-import { SyncCompleteInfo, SyncNoteChange, SyncSession, SyncState } from '../shared/types';
+import {
+	SyncCompleteInfo,
+	SyncEntityCountsByType,
+	SyncEntityType,
+	SyncItemChange,
+	SyncSession,
+	SyncState,
+} from '../shared/types';
 import { SyncHistoryStore, SyncSnapshot } from '../persistence/SyncHistoryStore';
 
 const MAX_SESSIONS = 50;
 const MAX_CHANGES = 200;
+
+const ENTITY_TYPES: SyncEntityType[] = ['note', 'folder', 'tag', 'resource', 'revision'];
 
 function requireString(value: unknown, name: string): string {
 	if (typeof value !== 'string' || !value) throw new Error(`缺少 ${name}`);
 	return value;
 }
 
+function emptyCountsByType(): SyncEntityCountsByType {
+	return {
+		note: emptyEntityCounts(),
+		folder: emptyEntityCounts(),
+		tag: emptyEntityCounts(),
+		resource: emptyEntityCounts(),
+		revision: emptyEntityCounts(),
+	};
+}
+
 /**
  * Sync history manager.
  *
  * Joplin only exposes sync start/complete events, so the plugin records its own
- * sessions and diffs the note snapshot saved after the previous sync. Changes
- * made locally before a sync are included, but cannot be attributed to a
- * specific device, and history before the plugin started cannot be rebuilt.
+ * sessions and diffs the snapshots saved after the previous sync. Notes,
+ * notebooks, tags, resources and revisions are covered; Joplin-internal items
+ * (settings, master keys, sync info) are not exposed through the data API.
  */
 export class SyncFeature implements Feature {
 	readonly id = 'sync';
@@ -71,7 +91,33 @@ export class SyncFeature implements Feature {
 
 	async onStart(ctx: FeatureContext): Promise<void> {
 		await this.ensureLoaded();
+		await this.ensureCompleteBaseline(ctx);
 		await this.broadcastState(ctx);
+	}
+
+	/** Fill entity types missing from a legacy/partial snapshot so the next sync can compare all of them. */
+	private async ensureCompleteBaseline(ctx: FeatureContext): Promise<void> {
+		const missing = this.storedSnapshot
+			? ENTITY_TYPES.filter(type => !Array.isArray(this.storedSnapshot!.entities[type]))
+			: ENTITY_TYPES.slice();
+		if (missing.length === 0) return;
+
+		try {
+			const captured = await this.captureSnapshot(ctx);
+			const existing = this.storedSnapshot?.entities ?? {};
+			const entities = { ...captured.entities };
+			for (const type of ENTITY_TYPES) {
+				const current = existing[type];
+				if (Array.isArray(current)) entities[type] = current;
+			}
+
+			this.storedSnapshot = { at: captured.at, entities };
+			this.lastSnapshotAt = captured.at;
+			await this.store.saveSnapshot(this.storedSnapshot);
+			this.logger.info(`sync baseline initialized: ${missing.join(', ')}`);
+		} catch (error) {
+			this.logger.warn('could not initialize sync baseline', error);
+		}
 	}
 
 	async onSyncStart(ctx: FeatureContext): Promise<void> {
@@ -93,10 +139,34 @@ export class SyncFeature implements Feature {
 			this.logger.warn('could not capture post-sync snapshot', error);
 		}
 
-		const diff = after
-			? diffNoteSnapshots(baseline?.notes ?? null, after.notes, MAX_CHANGES)
-			: diffNoteSnapshots(null, [], MAX_CHANGES);
-		const changes = after ? await this.withFolderTitles(ctx, diff.changes) : [];
+		const counts = emptyCountsByType();
+		let changes: SyncItemChange[] = [];
+		let baselineMissingTypes: SyncEntityType[] = [];
+		let truncated = false;
+
+		if (after) {
+			const noteTitles = new Map((after.entities.note ?? []).map(note => [note.id, note.title]));
+			for (const type of ENTITY_TYPES) {
+				const previousEntries = baseline?.entities?.[type];
+				const previous = Array.isArray(previousEntries) ? previousEntries : null;
+				const current = after.entities[type] ?? [];
+				const result = diffEntitySnapshots(previous, current, MAX_CHANGES);
+				counts[type] = result.counts;
+				if (result.baselineMissing) baselineMissingTypes.push(type);
+				if (result.truncated) truncated = true;
+				for (const change of result.changes) {
+					changes.push(this.toItemChange(change, type, after.entities.folder ?? [], noteTitles));
+				}
+			}
+
+			changes.sort((a, b) => b.updatedTime - a.updatedTime);
+			if (changes.length > MAX_CHANGES) {
+				changes = changes.slice(0, MAX_CHANGES);
+				truncated = true;
+			}
+		} else {
+			baselineMissingTypes = ENTITY_TYPES.slice();
+		}
 
 		const session: SyncSession = {
 			id: `${startedAt}-${finishedAt}`,
@@ -105,9 +175,10 @@ export class SyncFeature implements Feature {
 			durationMs: Math.max(0, finishedAt - startedAt),
 			withErrors: event.withErrors === true,
 			baselineAt: after ? (baseline?.at ?? null) : null,
-			counts: diff.counts,
+			counts,
 			changes,
-			changesTruncated: diff.truncated,
+			changesTruncated: truncated,
+			baselineMissingTypes,
 		};
 
 		this.sessions = [session, ...this.sessions].slice(0, MAX_SESSIONS);
@@ -145,43 +216,120 @@ export class SyncFeature implements Feature {
 	}
 
 	private async captureSnapshot(ctx: FeatureContext): Promise<SyncSnapshot> {
-		const notes = await ctx.adapter.allNotes(true);
-		const entries: NoteSnapshotEntry[] = notes.map(note => ({
+		const [notes, folders, tags, resources, revisions] = await Promise.all([
+			ctx.adapter.allNotes(true),
+			ctx.adapter.listFolders(true),
+			ctx.adapter.listTagsDetailed(),
+			ctx.adapter.listResourcesDetailed(),
+			ctx.adapter.listAllRevisions(),
+		]);
+
+		const noteEntries: SyncEntitySnapshotEntry[] = notes.map(note => ({
 			id: note.id,
 			title: note.title,
 			parentId: note.parentId,
 			updatedTime: note.updatedTime,
 			deletedTime: note.deletedTime,
+			detail: '',
 		}));
-		return { at: Date.now(), notes: entries };
+		const folderEntries: SyncEntitySnapshotEntry[] = folders.map(folder => ({
+			id: folder.id,
+			title: folder.title,
+			parentId: folder.parentId,
+			updatedTime: folder.updatedTime,
+			deletedTime: folder.deletedTime,
+			detail: '',
+		}));
+		const tagEntries: SyncEntitySnapshotEntry[] = tags.map(tag => ({
+			id: tag.id,
+			title: tag.title,
+			parentId: '',
+			updatedTime: tag.updatedTime,
+			deletedTime: 0,
+			detail: '',
+		}));
+		const resourceEntries: SyncEntitySnapshotEntry[] = resources.map(resource => ({
+			id: resource.id,
+			title: resource.title,
+			parentId: '',
+			updatedTime: resource.updatedTime,
+			deletedTime: 0,
+			detail: `${resource.mime || '未知类型'} · ${formatBytes(resource.size)}`,
+		}));
+		const revisionEntries: SyncEntitySnapshotEntry[] = revisions.map(revision => ({
+			id: revision.id,
+			title: '',
+			parentId: revision.noteId,
+			updatedTime: revision.updatedTime,
+			deletedTime: 0,
+			detail: '',
+		}));
+
+		return {
+			at: Date.now(),
+			entities: {
+				note: noteEntries,
+				folder: folderEntries,
+				tag: tagEntries,
+				resource: resourceEntries,
+				revision: revisionEntries,
+			},
+		};
 	}
 
-	private async withFolderTitles(ctx: FeatureContext, changes: SyncDiffChange[]): Promise<SyncNoteChange[]> {
-		if (changes.length === 0) return [];
-
-		let folders: FolderRecord[] = [];
-		try {
-			folders = await ctx.adapter.listFolders(true);
-		} catch (error) {
-			this.logger.warn('could not resolve folders for sync changes', error);
-		}
-
-		const byId = new Map(folders.map(folder => [folder.id, folder]));
-		return changes.map(change => {
-			const folder = byId.get(change.parentId);
+	private toItemChange(
+		change: SyncEntityDiffChange,
+		type: SyncEntityType,
+		folders: SyncEntitySnapshotEntry[],
+		noteTitles: Map<string, string>,
+	): SyncItemChange {
+		if (type === 'note' || type === 'folder') {
 			const path = folderPath(folders, change.parentId);
-			const folderTitle = path
-				? (folder && folder.deletedTime > 0 ? `${path}（已删除）` : path)
-				: '（笔记本已删除）';
-
+			const parent = folders.find(folder => folder.id === change.parentId);
+			const detail = path
+				? (parent && parent.deletedTime > 0 ? `${path}（已删除）` : path)
+				: (type === 'folder' ? '（根目录）' : '（笔记本已删除）');
 			return {
-				noteId: change.id,
+				id: change.id,
+				type,
 				title: change.title,
-				folderTitle,
+				detail,
 				kind: change.kind,
 				updatedTime: change.updatedTime,
 			};
-		});
+		}
+
+		if (type === 'revision') {
+			const noteTitle = noteTitles.get(change.parentId);
+			return {
+				id: change.id,
+				type,
+				title: noteTitle || '历史版本',
+				detail: noteTitle ? `笔记：${noteTitle}` : `笔记 ${change.parentId.slice(0, 8)}`,
+				kind: change.kind,
+				updatedTime: change.updatedTime,
+			};
+		}
+
+		if (type === 'resource') {
+			return {
+				id: change.id,
+				type,
+				title: change.title || '(未命名附件)',
+				detail: change.detail || '附件',
+				kind: change.kind,
+				updatedTime: change.updatedTime,
+			};
+		}
+
+		return {
+			id: change.id,
+			type,
+			title: change.title,
+			detail: '标签',
+			kind: change.kind,
+			updatedTime: change.updatedTime,
+		};
 	}
 
 	private async broadcastState(ctx: FeatureContext): Promise<void> {
