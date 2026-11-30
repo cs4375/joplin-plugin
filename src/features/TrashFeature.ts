@@ -196,7 +196,7 @@ export class TrashFeature implements Feature {
 		}, 800);
 	}
 
-	async onSyncComplete(ctx: FeatureContext): Promise<void> {
+	async onSyncComplete(_event: { withErrors: boolean }, ctx: FeatureContext): Promise<void> {
 		this.invalidateHistoryCache();
 		await this.refresh(ctx, true);
 	}

@@ -208,7 +208,7 @@ export class ResourcesFeature implements Feature {
 		return this.buildState(ctx);
 	}
 
-	async onSyncComplete(ctx: FeatureContext): Promise<void> {
+	async onSyncComplete(_event: { withErrors: boolean }, ctx: FeatureContext): Promise<void> {
 		this.invalidateAfterMutation();
 		await this.broadcastState(ctx);
 	}

@@ -7,6 +7,7 @@ import { GraphFeature } from './features/GraphFeature';
 import { ResourcesFeature } from './features/ResourcesFeature';
 import { TrashFeature } from './features/TrashFeature';
 import { NotebookTreeFeature } from './features/NotebookTreeFeature';
+import { SyncFeature } from './features/SyncFeature';
 import { TocFeature } from './features/TocFeature';
 import { FeatureRegistry } from './features/registry';
 import { diag, getDiagnosticsPath, initDiagnostics } from './diagnostics';
@@ -14,10 +15,11 @@ import { createLogger } from './logger';
 import { PanelManager } from './panel/PanelManager';
 import { readAppSettings, readBacklinksSettings, readGraphSettings, readIndexSettings, readMentionsSettings, readTocSettings, readUiState, registerSettings, resetPluginSettings, resetUiState } from './settings';
 import { IndexStore } from './persistence/IndexStore';
+import { SyncHistoryStore } from './persistence/SyncHistoryStore';
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.8';
+const PLUGIN_VERSION = '0.7.9';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
@@ -53,6 +55,7 @@ joplin.plugins.register({
 			next.register(new TrashFeature(adapter, backlinks, createLogger('trash')));
 			next.register(new ResourcesFeature(adapter, backlinks, createLogger('resources')));
 			next.register(new NotebookTreeFeature(adapter, createLogger('tree')));
+			next.register(new SyncFeature(adapter, createLogger('sync')));
 			return next;
 		};
 
@@ -76,6 +79,7 @@ joplin.plugins.register({
 				await resetUiState();
 			}
 			await new IndexStore(logger).clear();
+			if (mode === 'all') await new SyncHistoryStore(logger).clearAll();
 
 			registry = createRegistry();
 			await registry.start();
@@ -254,9 +258,17 @@ async function registerWorkspaceHooks(adapter: JoplinAdapter, getRegistry: () =>
 		}
 	});
 
-	await joplin.workspace.onSyncComplete(async () => {
+	await joplin.workspace.onSyncStart(async () => {
 		try {
-			await getRegistry().onSyncComplete();
+			await getRegistry().onSyncStart();
+		} catch (error) {
+			logger.error('onSyncStart failed', error);
+		}
+	});
+
+	await joplin.workspace.onSyncComplete(async event => {
+		try {
+			await getRegistry().onSyncComplete({ withErrors: event?.withErrors === true });
 		} catch (error) {
 			logger.error('onSyncComplete failed', error);
 		}

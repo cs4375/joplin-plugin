@@ -5,6 +5,7 @@ import { GraphView } from './views/GraphView';
 import { NotebookTreeView } from './views/NotebookTreeView';
 import { ResourcesView } from './views/ResourcesView';
 import { OutlineView } from './views/OutlineView';
+import { SyncView } from './views/SyncView';
 import { TrashView } from './views/TrashView';
 import { registerView } from './views/registry';
 
@@ -14,6 +15,7 @@ registerView('tree', () => new NotebookTreeView());
 registerView('graph', () => new GraphView());
 registerView('trash', () => new TrashView());
 registerView('resources', () => new ResourcesView());
+registerView('sync', () => new SyncView());
 
 // Report webview exceptions to the plugin main thread (they are otherwise only
 // visible in devtools, and end up in nothing when a user reports a problem).

@@ -63,7 +63,7 @@ export class NotebookTreeFeature implements Feature {
 		return { folders: await this.folders() };
 	}
 
-	async onSyncComplete(ctx: FeatureContext): Promise<void> {
+	async onSyncComplete(_event: { withErrors: boolean }, ctx: FeatureContext): Promise<void> {
 		this.folderCache = null;
 		ctx.broadcast('feature:state', { featureId: this.id, state: await this.getState() });
 	}

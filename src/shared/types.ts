@@ -255,6 +255,51 @@ export interface TrashState {
 	history: RevisionGroup[];
 }
 
+export interface SyncCompleteInfo {
+	withErrors: boolean;
+}
+
+export type SyncChangeKind = 'created' | 'updated' | 'trashed' | 'restored' | 'deleted';
+
+export interface SyncNoteChange {
+	noteId: string;
+	title: string;
+	folderTitle: string;
+	kind: SyncChangeKind;
+	updatedTime: number;
+}
+
+export interface SyncSessionCounts {
+	created: number;
+	updated: number;
+	trashed: number;
+	restored: number;
+	deleted: number;
+}
+
+export interface SyncSession {
+	id: string;
+	startedAt: number;
+	finishedAt: number;
+	durationMs: number;
+	withErrors: boolean;
+	/** Time of the snapshot used as the baseline; null when no baseline was available. */
+	baselineAt: number | null;
+	counts: SyncSessionCounts;
+	changes: SyncNoteChange[];
+	changesTruncated: boolean;
+}
+
+export interface SyncState {
+	sessions: SyncSession[];
+	runningSince: number | null;
+	lastSnapshotAt: number | null;
+	limits: {
+		maxSessions: number;
+		maxChanges: number;
+	};
+}
+
 export interface ResourceRef {
 	id: string;
 	title: string;

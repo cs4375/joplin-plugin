@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.9] - 2026-11-29
+
+### Added
+
+- 新增「同步历史」Tab：记录插件运行期间的同步会话（耗时、是否出错、笔记变化计数）
+- 通过上一次同步后与本次同步后的笔记元数据快照检测新增/更新/移入回收站/恢复/删除，支持折叠、筛选与排序
+
 ## [0.7.8] - 2026-11-29
 
 ### Changed
