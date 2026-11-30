@@ -19,7 +19,7 @@ import { SyncHistoryStore } from './persistence/SyncHistoryStore';
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.9';
+const PLUGIN_VERSION = '0.7.10';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
