@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.10] - 2026-11-30
+
+### Changed
+
+- 同步历史扩展到笔记、笔记本、标签、附件和历史版本，按类型显示变化计数与明细
+- 启动时自动初始化/补全各类快照；从 0.7.9 升级时保留笔记基线并补齐其他类型
+- 同步历史使用 v2 存储格式，自动迁移旧会话和旧笔记基线快照
+
 ## [0.7.9] - 2026-11-29
 
 ### Added

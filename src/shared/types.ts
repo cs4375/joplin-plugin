@@ -260,21 +260,25 @@ export interface SyncCompleteInfo {
 }
 
 export type SyncChangeKind = 'created' | 'updated' | 'trashed' | 'restored' | 'deleted';
+export type SyncEntityType = 'note' | 'folder' | 'tag' | 'resource' | 'revision';
 
-export interface SyncNoteChange {
-	noteId: string;
-	title: string;
-	folderTitle: string;
-	kind: SyncChangeKind;
-	updatedTime: number;
-}
-
-export interface SyncSessionCounts {
+export interface SyncEntityCounts {
 	created: number;
 	updated: number;
 	trashed: number;
 	restored: number;
 	deleted: number;
+}
+
+export type SyncEntityCountsByType = Record<SyncEntityType, SyncEntityCounts>;
+
+export interface SyncItemChange {
+	id: string;
+	type: SyncEntityType;
+	title: string;
+	detail: string;
+	kind: SyncChangeKind;
+	updatedTime: number;
 }
 
 export interface SyncSession {
@@ -285,9 +289,11 @@ export interface SyncSession {
 	withErrors: boolean;
 	/** Time of the snapshot used as the baseline; null when no baseline was available. */
 	baselineAt: number | null;
-	counts: SyncSessionCounts;
-	changes: SyncNoteChange[];
+	counts: SyncEntityCountsByType;
+	changes: SyncItemChange[];
 	changesTruncated: boolean;
+	/** Entity types that had no usable baseline in this session. */
+	baselineMissingTypes: SyncEntityType[];
 }
 
 export interface SyncState {

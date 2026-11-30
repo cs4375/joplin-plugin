@@ -1,43 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diffNoteSnapshots, NoteSnapshotEntry } from '../src/core/syncDiff';
+import { diffEntitySnapshots, SyncEntitySnapshotEntry } from '../src/core/syncDiff';
 
-function note(id: string, overrides: Partial<NoteSnapshotEntry> = {}): NoteSnapshotEntry {
+function entry(id: string, overrides: Partial<SyncEntitySnapshotEntry> = {}): SyncEntitySnapshotEntry {
 	return {
 		id,
 		title: id,
 		parentId: 'folder',
 		updatedTime: 1,
 		deletedTime: 0,
+		detail: '',
 		...overrides,
 	};
 }
 
 test('reports no changes when the baseline is missing', () => {
-	const result = diffNoteSnapshots(null, [note('a'), note('b')]);
+	const result = diffEntitySnapshots(null, [entry('a'), entry('b')]);
 
 	assert.equal(result.baselineMissing, true);
 	assert.deepEqual(result.counts, { created: 0, updated: 0, trashed: 0, restored: 0, deleted: 0 });
 	assert.deepEqual(result.changes, []);
 });
 
-test('classifies created, updated, trashed, restored and deleted notes', () => {
+test('classifies created, updated, trashed, restored and deleted entities', () => {
 	const previous = [
-		note('same'),
-		note('updated', { updatedTime: 1 }),
-		note('trashed'),
-		note('restored', { deletedTime: 10 }),
-		note('deleted'),
+		entry('same'),
+		entry('updated', { updatedTime: 1 }),
+		entry('trashed'),
+		entry('restored', { deletedTime: 10 }),
+		entry('deleted'),
 	];
 	const current = [
-		note('same'),
-		note('updated', { updatedTime: 2 }),
-		note('trashed', { deletedTime: 20 }),
-		note('restored', { deletedTime: 0 }),
-		note('created'),
+		entry('same'),
+		entry('updated', { updatedTime: 2 }),
+		entry('trashed', { deletedTime: 20 }),
+		entry('restored', { deletedTime: 0 }),
+		entry('created'),
 	];
 
-	const result = diffNoteSnapshots(previous, current);
+	const result = diffEntitySnapshots(previous, current);
 
 	assert.equal(result.baselineMissing, false);
 	assert.deepEqual(result.counts, { created: 1, updated: 1, trashed: 1, restored: 1, deleted: 1 });
@@ -53,22 +54,32 @@ test('classifies created, updated, trashed, restored and deleted notes', () => {
 	);
 });
 
-test('does not report unchanged notes', () => {
-	const result = diffNoteSnapshots([note('a')], [note('a')]);
+test('detects metadata detail changes', () => {
+	const result = diffEntitySnapshots(
+		[entry('a', { detail: 'image/png · 1.0 KB' })],
+		[entry('a', { detail: 'image/png · 2.0 KB' })],
+	);
+
+	assert.equal(result.counts.updated, 1);
+	assert.equal(result.changes[0].detail, 'image/png · 2.0 KB');
+});
+
+test('does not report unchanged entities', () => {
+	const result = diffEntitySnapshots([entry('a')], [entry('a')]);
 
 	assert.deepEqual(result.changes, []);
 	assert.deepEqual(result.counts, { created: 0, updated: 0, trashed: 0, restored: 0, deleted: 0 });
 });
 
 test('sorts changes newest first and caps the stored list without losing counts', () => {
-	const previous = [note('old'), note('middle'), note('new')];
+	const previous = [entry('old'), entry('middle'), entry('new')];
 	const current = [
-		note('old', { updatedTime: 1, title: 'old changed' }),
-		note('middle', { updatedTime: 2, title: 'middle changed' }),
-		note('new', { updatedTime: 3, title: 'new changed' }),
+		entry('old', { updatedTime: 1, title: 'old changed' }),
+		entry('middle', { updatedTime: 2, title: 'middle changed' }),
+		entry('new', { updatedTime: 3, title: 'new changed' }),
 	];
 
-	const result = diffNoteSnapshots(previous, current, 2);
+	const result = diffEntitySnapshots(previous, current, 2);
 
 	assert.equal(result.counts.updated, 3);
 	assert.equal(result.changes.length, 2);

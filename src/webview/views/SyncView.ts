@@ -1,4 +1,10 @@
-import { SyncChangeKind, SyncSession, SyncState } from '../../shared/types';
+import {
+	SyncChangeKind,
+	SyncEntityCounts,
+	SyncEntityType,
+	SyncSession,
+	SyncState,
+} from '../../shared/types';
 import { formatDateTime } from '../../core/retention';
 import { h } from '../render';
 import { View, ViewContext, ViewMeta } from './registry';
@@ -12,6 +18,14 @@ const EMPTY_STATE: SyncState = {
 
 type SyncFilter = 'all' | 'errors' | 'changes' | 'empty';
 type SyncSort = 'newest' | 'oldest' | 'changes' | 'errors';
+
+const TYPE_LABEL: Record<SyncEntityType, string> = {
+	note: '笔记',
+	folder: '笔记本',
+	tag: '标签',
+	resource: '附件',
+	revision: '历史版本',
+};
 
 const KIND_LABEL: Record<SyncChangeKind, string> = {
 	created: '新增',
@@ -29,9 +43,29 @@ const KIND_CLASS: Record<SyncChangeKind, string> = {
 	deleted: 'ne-badge ne-badge-danger',
 };
 
-function totalChanges(session: SyncSession): number {
-	const counts = session.counts;
+function typeTotal(counts: SyncEntityCounts): number {
 	return counts.created + counts.updated + counts.trashed + counts.restored + counts.deleted;
+}
+
+function totalChanges(session: SyncSession): number {
+	return Object.values(session.counts).reduce((sum, counts) => sum + typeTotal(counts), 0);
+}
+
+function countsText(counts: SyncEntityCounts): string {
+	const parts: string[] = [];
+	if (counts.created) parts.push(`+${counts.created}`);
+	if (counts.updated) parts.push(`~${counts.updated}`);
+	if (counts.trashed) parts.push(`回收 ${counts.trashed}`);
+	if (counts.restored) parts.push(`恢复 ${counts.restored}`);
+	if (counts.deleted) parts.push(`-${counts.deleted}`);
+	return parts.join(' ');
+}
+
+function countsClass(counts: SyncEntityCounts): string {
+	if (counts.deleted) return 'ne-badge ne-badge-danger';
+	if (counts.trashed) return 'ne-badge ne-badge-warn';
+	if (counts.created || counts.restored) return 'ne-badge ne-badge-keep';
+	return 'ne-badge';
 }
 
 function formatDuration(ms: number): string {
@@ -191,20 +225,29 @@ export class SyncView implements View {
 
 	private renderSession(session: SyncSession): HTMLElement {
 		const collapsed = this.collapsed.has(session.id);
-		const counts = session.counts;
-
 		const badges: HTMLElement[] = [
 			h('span', {
 				class: `ne-badge${session.withErrors ? ' ne-badge-danger' : ' ne-badge-keep'}`,
 				text: session.withErrors ? '有错误' : '成功',
 			}),
 		];
-		if (counts.created) badges.push(h('span', { class: 'ne-badge ne-badge-keep', text: `新增 ${counts.created}` }));
-		if (counts.updated) badges.push(h('span', { class: 'ne-badge', text: `更新 ${counts.updated}` }));
-		if (counts.trashed) badges.push(h('span', { class: 'ne-badge ne-badge-warn', text: `回收站 ${counts.trashed}` }));
-		if (counts.restored) badges.push(h('span', { class: 'ne-badge ne-badge-keep', text: `恢复 ${counts.restored}` }));
-		if (counts.deleted) badges.push(h('span', { class: 'ne-badge ne-badge-danger', text: `删除 ${counts.deleted}` }));
-		if (session.baselineAt === null) badges.push(h('span', { class: 'ne-badge ne-badge-warn', text: '基线缺失' }));
+
+		for (const type of Object.keys(session.counts) as SyncEntityType[]) {
+			const counts = session.counts[type];
+			if (typeTotal(counts) === 0) continue;
+			badges.push(h('span', {
+				class: countsClass(counts),
+				text: `${TYPE_LABEL[type]} ${countsText(counts)}`,
+			}));
+		}
+
+		if (session.baselineMissingTypes.length > 0) {
+			badges.push(h('span', {
+				class: 'ne-badge ne-badge-warn',
+				title: session.baselineMissingTypes.map(type => TYPE_LABEL[type]).join('、'),
+				text: `基线缺失 ${session.baselineMissingTypes.length} 类`,
+			}));
+		}
 
 		const toggle = h('button', {
 			class: 'ne-sync-session-toggle',
@@ -218,14 +261,15 @@ export class SyncView implements View {
 			...badges,
 		);
 
+		const allBaselinesMissing = session.baselineMissingTypes.length === Object.keys(session.counts).length;
 		const body = h('div', { class: `ne-sync-session-body${collapsed ? ' ne-hidden' : ''}` },
 			session.changes.length > 0
 				? session.changes.map(change => this.renderChange(change))
 				: h('div', {
 					class: 'ne-section-empty',
-					text: session.baselineAt === null
+					text: allBaselinesMissing
 						? '首次同步没有基线快照，未比较变化（下次同步开始生效）'
-						: '自上次同步后未检测到笔记变化',
+						: '自上次同步后未检测到变化',
 				}),
 			session.changesTruncated
 				? h('div', { class: 'ne-section-empty', text: `仅显示前 ${this.state.limits.maxChanges} 条变化` })
@@ -239,23 +283,25 @@ export class SyncView implements View {
 	}
 
 	private renderChange(change: SyncSession['changes'][number]): HTMLElement {
-		const title = change.kind === 'deleted'
-			? h('span', { class: 'ne-row-title ne-sync-note-title', text: change.title || change.noteId.slice(0, 8) })
-			: h('button', {
+		const typeBadge = h('span', { class: 'ne-badge ne-sync-type', text: TYPE_LABEL[change.type] });
+		const title = change.type === 'note' && change.kind !== 'deleted'
+			? h('button', {
 				class: 'ne-link-btn ne-sync-note-title',
 				type: 'button',
 				title: '打开该笔记',
-				text: change.title || change.noteId.slice(0, 8),
-				onClick: () => { void this.openNote(change.noteId); },
-			});
+				text: change.title || change.id.slice(0, 8),
+				onClick: () => { void this.openNote(change.id); },
+			})
+			: h('span', { class: 'ne-row-title ne-sync-note-title', text: change.title || change.id.slice(0, 8) });
 
 		return h('div', { class: 'ne-row ne-row-block ne-sync-change' },
 			h('div', { class: 'ne-row-title-row' },
+				typeBadge,
 				h('span', { class: KIND_CLASS[change.kind], text: KIND_LABEL[change.kind] }),
 				title,
 			),
 			h('div', { class: 'ne-row-meta-row' },
-				h('span', { class: 'ne-row-meta', text: `${change.folderTitle} · ${formatDateTime(change.updatedTime)}` }),
+				h('span', { class: 'ne-row-meta', text: `${change.detail} · ${formatDateTime(change.updatedTime)}` }),
 			),
 		);
 	}
@@ -277,7 +323,8 @@ export class SyncView implements View {
 	private renderFooter(): void {
 		const lines = [
 			`只记录 Notes Explorer 运行期间的同步；Joplin 插件 API 无法读取历史同步日志。`,
-			'变化通过上一次同步后与本次同步后的笔记元数据快照推断，包括同步前的本地修改和远端同步下来的修改，无法区分来源。',
+			'检测范围：笔记、笔记本、标签、附件、历史版本；变化通过上一次同步后与本次同步后的快照推断，无法区分本地修改与远端修改。',
+			'Joplin 内部同步项（设置、master key、sync info）不通过插件数据 API 暴露，无法列出。',
 			`最多保留 ${this.state.limits.maxSessions} 次同步，每次最多 ${this.state.limits.maxChanges} 条变化；只写插件数据目录。`,
 		];
 		this.footerEl.textContent = lines.join('\n');
