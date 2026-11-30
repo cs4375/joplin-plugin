@@ -767,6 +767,78 @@ body {
 	width: auto;
 }
 
+/* Sync history */
+
+.ne-sync-running {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--ne-divider);
+}
+
+.ne-sync-session {
+	border-bottom: 1px solid var(--ne-divider);
+}
+
+.ne-sync-session:last-child {
+	border-bottom: 0;
+}
+
+.ne-sync-session-header {
+	display: flex;
+	align-items: center;
+}
+
+.ne-sync-session-toggle {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+	color: var(--ne-color);
+	font: inherit;
+	font-size: 0.9em;
+	padding: 6px 10px 4px 8px;
+	cursor: pointer;
+	text-align: left;
+}
+
+.ne-sync-session-toggle:hover {
+	background: var(--ne-hover);
+}
+
+.ne-sync-session-toggle:focus-visible {
+	outline: 2px solid var(--ne-accent);
+	outline-offset: -2px;
+}
+
+.ne-sync-session-title {
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.ne-sync-session-body {
+	padding-bottom: 4px;
+}
+
+.ne-sync-session-body .ne-row-block {
+	padding-left: 24px;
+	border-left: 2px solid var(--ne-divider);
+	margin-left: 12px;
+	width: auto;
+}
+
+.ne-sync-note-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	text-align: left;
+}
+
 .ne-preview-wrap {
 	margin-top: 4px;
 	width: 100%;

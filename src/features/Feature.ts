@@ -1,6 +1,6 @@
 import { JoplinAdapter } from '../adapter/JoplinAdapter';
 import { Logger } from '../logger';
-import { AppSettings, BacklinksSettings, FeatureDescriptor, GraphSettings, IndexSettings, MentionsSettings, TocSettings, UiState } from '../shared/types';
+import { AppSettings, BacklinksSettings, FeatureDescriptor, GraphSettings, IndexSettings, MentionsSettings, SyncCompleteInfo, TocSettings, UiState } from '../shared/types';
 
 export type RpcHandler = (params: Record<string, unknown>, ctx: FeatureContext) => Promise<unknown>;
 
@@ -43,7 +43,8 @@ export interface Feature {
 	onNoteSelected?(noteId: string | null, ctx: FeatureContext): Promise<void>;
 	onNoteChanged?(noteId: string, ctx: FeatureContext): Promise<void>;
 	onSettingsChanged?(keys: string[], ctx: FeatureContext): Promise<void>;
-	onSyncComplete?(ctx: FeatureContext): Promise<void>;
+	onSyncStart?(ctx: FeatureContext): Promise<void>;
+	onSyncComplete?(event: SyncCompleteInfo, ctx: FeatureContext): Promise<void>;
 
 	dispose?(): void;
 }

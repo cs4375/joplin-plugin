@@ -1,5 +1,5 @@
 import { Feature, FeatureContext, RpcHandler, descriptorOf } from './Feature';
-import { FeatureDescriptor } from '../shared/types';
+import { FeatureDescriptor, SyncCompleteInfo } from '../shared/types';
 
 export class UnknownMethodError extends Error {
 	constructor(method: string) {
@@ -81,10 +81,17 @@ export class FeatureRegistry {
 		}
 	}
 
-	async onSyncComplete(): Promise<void> {
+	async onSyncStart(): Promise<void> {
+		for (const feature of this.features) {
+			if (!feature.onSyncStart) continue;
+			await this.guard(feature.id, () => feature.onSyncStart!(this.ctx));
+		}
+	}
+
+	async onSyncComplete(event: SyncCompleteInfo): Promise<void> {
 		for (const feature of this.features) {
 			if (!feature.onSyncComplete) continue;
-			await this.guard(feature.id, () => feature.onSyncComplete!(this.ctx));
+			await this.guard(feature.id, () => feature.onSyncComplete!(event, this.ctx));
 		}
 	}
 

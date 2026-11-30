@@ -98,7 +98,7 @@ export class BacklinksFeature implements Feature {
 		this.scheduleNoteReindex(noteId, ctx);
 	}
 
-	async onSyncComplete(ctx: FeatureContext): Promise<void> {
+	async onSyncComplete(_event: { withErrors: boolean }, ctx: FeatureContext): Promise<void> {
 		this.foldersLoadedAt = 0;
 		const settings = await ctx.indexSettings();
 		if (!settings.autoRebuildOnSync) return;

@@ -18,6 +18,7 @@ export interface NoteRecord {
 	updatedTime: number;
 	body: string;
 	deleted: boolean;
+	deletedTime: number;
 }
 
 export interface NotePage {
@@ -546,12 +547,14 @@ export class JoplinAdapter {
 }
 
 function toNoteRecord(raw: Record<string, unknown>): NoteRecord {
+	const deletedTime = typeof raw.deleted_time === 'number' ? raw.deleted_time : 0;
 	return {
 		id: typeof raw.id === 'string' ? raw.id : '',
 		title: typeof raw.title === 'string' ? raw.title : '',
 		parentId: typeof raw.parent_id === 'string' ? raw.parent_id : '',
 		updatedTime: typeof raw.updated_time === 'number' ? raw.updated_time : 0,
 		body: typeof raw.body === 'string' ? raw.body : '',
-		deleted: typeof raw.deleted_time === 'number' && raw.deleted_time > 0,
+		deleted: deletedTime > 0,
+		deletedTime,
 	};
 }
