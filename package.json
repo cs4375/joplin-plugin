@@ -1,6 +1,6 @@
 {
 	"name": "joplin-plugin-notes-explorer",
-	"version": "0.7.8",
+	"version": "0.7.9",
 	"description": "Notes Explorer: note outline, backlinks, notebook tree and link graph for Joplin",
 	"scripts": {
 		"dist": "webpack --env joplin-plugin-config=buildMain && webpack --env joplin-plugin-config=buildExtraScripts && webpack --env joplin-plugin-config=createArchive",
