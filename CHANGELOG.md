@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.7.11] - 2026-12-02
+
+### Fixed
+
+- 同步历史在插件启动同步时错过 `onSyncStart` 导致耗时异常（如 1302 分钟）的问题
+- 提前注册同步事件钩子；错过开始事件时耗时显示「—」，并自动修复历史中的异常会话
+
 ## [0.7.10] - 2026-11-30
 
 ### Changed

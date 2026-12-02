@@ -55,7 +55,7 @@ export class SyncHistoryStore {
 				&& typeof session.startedAt === 'number'
 				&& Array.isArray(session.changes)
 				&& !!session.counts
-			));
+			)).map(session => this.normalizeSession(session));
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
 				this.logger.warn('could not load sync history', error);
@@ -119,7 +119,7 @@ export class SyncHistoryStore {
 							updatedTime: count(change.updatedTime),
 						}));
 
-					return {
+					return this.normalizeSession({
 						id: session.id as string,
 						startedAt: count(session.startedAt),
 						finishedAt: count(session.finishedAt),
@@ -130,7 +130,7 @@ export class SyncHistoryStore {
 						changes,
 						changesTruncated: session.changesTruncated === true,
 						baselineMissingTypes: session.baselineAt === null ? ['note'] : [],
-					};
+					});
 				});
 		} catch {
 			return [];
@@ -245,6 +245,15 @@ export class SyncHistoryStore {
 		} catch {
 			// Nothing to clear.
 		}
+	}
+
+	/** Older builds used the snapshot time as startedAt when onSyncStart was missed. */
+	private normalizeSession(session: SyncSession): SyncSession {
+		const suspect = session.baselineAt !== null
+			&& session.startedAt === session.baselineAt
+			&& session.durationMs > 60 * 60 * 1000;
+		if (!suspect) return session;
+		return { ...session, startedAt: session.finishedAt, durationMs: 0 };
 	}
 
 	private async ensureDir(filePath: string): Promise<void> {

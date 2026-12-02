@@ -19,7 +19,7 @@ import { SyncHistoryStore } from './persistence/SyncHistoryStore';
 import { BootPayload } from './shared/types';
 
 const logger = createLogger();
-const PLUGIN_VERSION = '0.7.10';
+const PLUGIN_VERSION = '0.7.11';
 
 const COMMAND_TOGGLE_PANEL = 'explorer.togglePanel';
 
@@ -60,6 +60,9 @@ joplin.plugins.register({
 		};
 
 		let registry = createRegistry();
+		// Register sync hooks before panel/command setup: Joplin may start a
+		// scheduled sync while the plugin is still starting up.
+		await registerSyncHooks(() => registry);
 
 		const resetPlugin = async (mode: 'caches' | 'all'): Promise<boolean> => {
 			const message = mode === 'all'
@@ -238,7 +241,7 @@ async function registerResetCommands(resetPlugin: (mode: 'caches' | 'all') => Pr
 	});
 }
 
-async function registerWorkspaceHooks(adapter: JoplinAdapter, getRegistry: () => FeatureRegistry, panel: PanelManager): Promise<void> {
+	async function registerWorkspaceHooks(adapter: JoplinAdapter, getRegistry: () => FeatureRegistry, panel: PanelManager): Promise<void> {
 	await joplin.workspace.onNoteSelectionChange(async () => {
 		try {
 			const note = await adapter.selectedNote();
@@ -258,6 +261,17 @@ async function registerWorkspaceHooks(adapter: JoplinAdapter, getRegistry: () =>
 		}
 	});
 
+	await joplin.settings.onChange(async event => {
+		try {
+			panel.broadcast('settings:changed', { settings: await readAppSettings() });
+			await getRegistry().onSettingsChanged(event.keys);
+		} catch (error) {
+			logger.error('settings.onChange failed', error);
+		}
+	});
+}
+
+async function registerSyncHooks(getRegistry: () => FeatureRegistry): Promise<void> {
 	await joplin.workspace.onSyncStart(async () => {
 		try {
 			await getRegistry().onSyncStart();
@@ -271,15 +285,6 @@ async function registerWorkspaceHooks(adapter: JoplinAdapter, getRegistry: () =>
 			await getRegistry().onSyncComplete({ withErrors: event?.withErrors === true });
 		} catch (error) {
 			logger.error('onSyncComplete failed', error);
-		}
-	});
-
-	await joplin.settings.onChange(async event => {
-		try {
-			panel.broadcast('settings:changed', { settings: await readAppSettings() });
-			await getRegistry().onSettingsChanged(event.keys);
-		} catch (error) {
-			logger.error('settings.onChange failed', error);
 		}
 	});
 }
