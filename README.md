@@ -1,7 +1,7 @@
 # Notes Explorer（Joplin 插件）
 
 一个可扩展的「笔记导航 / 关系浏览 / 数据治理」侧边面板：**大纲 · 反链 · 目录树 · 图谱 · 回收站 · 附件 · 同步历史**（对标 Obsidian）。
-设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.7.10**。
+设计文档见 [DESIGN.md](./DESIGN.md)。当前版本 **v0.7.11**。
 > 仓库中的插件 id 使用占位符 `io.github.cs4375.notes-explorer`；
 > 发布前运行 `node scripts/set-identity.mjs --user <your-github-user>` 替换（见 [docs/PUBLISHING.md](./docs/PUBLISHING.md)）。
 
@@ -143,6 +143,7 @@
 
 - **记录范围**：只记录 Notes Explorer 运行期间的同步；Joplin 插件 API 不提供历史同步日志，安装/启动前的同步无法回溯
 - **记录内容**：同步开始/结束时间、耗时、是否有错误，以及各类型变化计数与变化列表
+- **耗时**：插件启动时可能错过 `onSyncStart`；此时耗时会显示「—」，不会把上次快照时间误当成同步开始时间
 - **检测类型**：笔记、笔记本、标签、附件、历史版本（revisions）
 - **变化检测**：拿「上一次同步完成后保存的轻量快照」与本次同步完成后的快照对比，因此同步前的本地新增/修改/删除也会计入本次同步历史：
   - 新增、更新、移入回收站、从回收站恢复、永久删除

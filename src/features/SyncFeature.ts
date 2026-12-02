@@ -97,6 +97,10 @@ export class SyncFeature implements Feature {
 
 	/** Fill entity types missing from a legacy/partial snapshot so the next sync can compare all of them. */
 	private async ensureCompleteBaseline(ctx: FeatureContext): Promise<void> {
+		// Never capture a baseline while a sync is already running, otherwise early
+		// changes from this sync would be swallowed into the baseline.
+		if (this.runningSince) return;
+
 		const missing = this.storedSnapshot
 			? ENTITY_TYPES.filter(type => !Array.isArray(this.storedSnapshot!.entities[type]))
 			: ENTITY_TYPES.slice();
@@ -130,7 +134,7 @@ export class SyncFeature implements Feature {
 		await this.ensureLoaded();
 		const finishedAt = Date.now();
 		const baseline = this.storedSnapshot;
-		const startedAt = this.runningSince ?? baseline?.at ?? finishedAt;
+		const startedAt = this.runningSince;
 
 		let after: SyncSnapshot | null = null;
 		try {
@@ -169,10 +173,10 @@ export class SyncFeature implements Feature {
 		}
 
 		const session: SyncSession = {
-			id: `${startedAt}-${finishedAt}`,
-			startedAt,
+			id: `${startedAt ?? finishedAt}-${finishedAt}`,
+			startedAt: startedAt ?? finishedAt,
 			finishedAt,
-			durationMs: Math.max(0, finishedAt - startedAt),
+			durationMs: startedAt ? Math.max(0, finishedAt - startedAt) : 0,
 			withErrors: event.withErrors === true,
 			baselineAt: after ? (baseline?.at ?? null) : null,
 			counts,
